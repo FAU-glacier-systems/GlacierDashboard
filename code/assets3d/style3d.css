@@ -1,6 +1,6 @@
 /* 3D layout, loaded after assets/style.css: the map fills the window, everything else floats on it. */
 .app3d { position: fixed; inset: 0; overflow: hidden; background: var(--bg); }
-#map3d { position: absolute; inset: 0; }
+#map3d { position: absolute; inset: 0; background: #000; }   /* space around the globe: black in both themes */
 #map3d .maplibregl-canvas { outline: none; }
 
 .float {
@@ -14,7 +14,7 @@
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
 }
 
-/* Top: the panel with property (colour bar) and glacier search, below it the title as plain text on the map.
+/* Top: the panel with property (colour bar) and glacier search.
    The panel is one row, centred and as wide as the room between the map buttons allows (up to 1200px);
    on phones it is stacked across the full width. The column lets clicks through to the map. */
 .top-stack {
@@ -23,23 +23,21 @@
 }
 .top-stack > * { pointer-events: auto; }
 .top-stack > .float { position: relative; }
+/* the title under the panel: pages from before (the year is now above the slider's dot) */
 .map-title {
   font-size: 17px; font-weight: 700; line-height: 1.1; white-space: nowrap; color: var(--fg);
   text-shadow: 0 0 2px var(--bg), 0 0 6px var(--bg), 0 0 12px var(--bg);   /* readable on any terrain */
 }
 .map-title .year-label { font-size: 32px; margin-left: 2px; }
 .map-title { display: flex; align-items: center; pointer-events: none; }   /* plain text: clicks reach the map */
-/* "preliminary model results" under the title; hovering it gives the reason */
-.prelim-note {
-  margin-top: -4px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: 0.02em;
-  color: #1c1400; background: #f5b400; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); cursor: help;
-}
+/* the "preliminary model results" note is gone: hidden on pages from before */
+.prelim-note { display: none; }
 .map-title-btn { font: inherit; color: inherit; text-shadow: inherit; background: none; border: 0; padding: 0; }   /* pages from before */
 /* the button under the compass (map3d.js): a house while there is a way back to all glaciers (map3d.js sets
    data-away on <html>), in the overview a snowflake that flies to the default glacier; in MapLibre's icon style, so
    the dark theme inverts it like the compass */
-.home-ctrl .maplibregl-ctrl-icon { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12.0 22.0L12.0 2.0M12.0 5.6l-2.3-2.3M12.0 5.6l2.3-2.3M20.7 17.0L3.3 7.0M6.5 8.8l-3.1 0.8M6.5 8.8l-0.8-3.1M20.7 7.0L3.3 17.0M6.5 15.2l-0.8 3.1M6.5 15.2l-3.1-0.8M12.0 18.4l2.3 2.3M12.0 18.4l-2.3 2.3M17.5 15.2l3.1-0.8M17.5 15.2l0.8 3.1M17.5 8.8l0.8-3.1M17.5 8.8l3.1 0.8'/%3E%3C/svg%3E") center / 17px no-repeat; }
-html[data-away] .home-ctrl .maplibregl-ctrl-icon { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11.5 12 4l9 7.5'/%3E%3Cpath d='M5.5 9.5V20h13V9.5'/%3E%3Cpath d='M10 20v-5.5h4V20'/%3E%3C/svg%3E") center / 17px no-repeat; }
+.home-ctrl .maplibregl-ctrl-icon, .gs-home-icon { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12.0 22.0L12.0 2.0M12.0 5.6l-2.3-2.3M12.0 5.6l2.3-2.3M20.7 17.0L3.3 7.0M6.5 8.8l-3.1 0.8M6.5 8.8l-0.8-3.1M20.7 7.0L3.3 17.0M6.5 15.2l-0.8 3.1M6.5 15.2l-3.1-0.8M12.0 18.4l2.3 2.3M12.0 18.4l-2.3 2.3M17.5 15.2l3.1-0.8M17.5 15.2l0.8 3.1M17.5 8.8l0.8-3.1M17.5 8.8l3.1 0.8'/%3E%3C/svg%3E") center / 17px no-repeat; }
+html[data-away] .home-ctrl .maplibregl-ctrl-icon, html[data-away] .gs-home-icon { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11.5 12 4l9 7.5'/%3E%3Cpath d='M5.5 9.5V20h13V9.5'/%3E%3Cpath d='M10 20v-5.5h4V20'/%3E%3C/svg%3E") center / 17px no-repeat; }
 .title-card {
   width: 340px; max-width: 100%;
   display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;   /* grows; its menus lie over the map */
@@ -65,13 +63,16 @@ html[data-away] .home-ctrl .maplibregl-ctrl-icon { background: url("data:image/s
 }
 .gs-display .gs-name { font-weight: 600; flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .gs-display .gs-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* the ID gives way first */
-.glacier-search.has-sel:not(:focus-within) .gs-display { display: flex; }
-.glacier-search.has-sel:not(:focus-within) .gs-input { color: transparent; }
+/* while the field holds the selected glacier's name (data-sel-text, map3d.js) and is not being edited, that is
+   shown over it, and the field's own text and placeholder are hidden (the input inside Dash's wrapper) */
+.glacier-search[data-sel-text]:not(:focus-within) .gs-display { display: flex; }
+.glacier-search[data-sel-text]:not(:focus-within) .gs-input input,
+.glacier-search[data-sel-text]:not(:focus-within) .gs-input input::placeholder { color: transparent; -webkit-text-fill-color: transparent; }
 .gs-clear {
   position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; padding: 0;
   font-size: 17px; line-height: 1; color: var(--muted); background: none; border: 0; border-radius: 6px; cursor: pointer;
 }
-.gs-clear:hover { color: var(--fg); background: var(--hover); }
+@media (hover: hover) and (pointer: fine) { .gs-clear:hover { color: var(--fg); background: var(--hover); } }
 .gs-clear.is-hidden { display: none; }
 .gs-results {
   position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 6; display: grid; padding: 4px;
@@ -90,14 +91,10 @@ html[data-away] .home-ctrl .maplibregl-ctrl-icon { background: url("data:image/s
 .is-glacier .gs-icon { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12.0 22.0L12.0 2.0M12.0 5.6l-2.3-2.3M12.0 5.6l2.3-2.3M20.7 17.0L3.3 7.0M6.5 8.8l-3.1 0.8M6.5 8.8l-0.8-3.1M20.7 7.0L3.3 17.0M6.5 15.2l-0.8 3.1M6.5 15.2l-3.1-0.8M12.0 18.4l2.3 2.3M12.0 18.4l-2.3 2.3M17.5 15.2l3.1-0.8M17.5 15.2l0.8 3.1M17.5 8.8l0.8-3.1M17.5 8.8l3.1 0.8'/%3E%3C/svg%3E"); }
 .is-peak .gs-icon { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black'%3E%3Cpath d='M9 4 1 20h22L16.5 9.5 13.6 14z'/%3E%3C/svg%3E"); }
 .gs-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
-.gs-id { font-size: 11px; font-weight: 300; color: var(--muted); white-space: nowrap; overflow: hidden;
+.gs-id { font-size: 11px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden;
          text-overflow: ellipsis; flex: 0 3 auto; min-width: 0; }   /* shortens before the name */
 .gs-note { padding: 4px 8px; font-size: 12px; font-style: italic; color: var(--muted); }
 
-/* Theme switch: a map control (map3d.js) that presses the hidden Dash button */
-.theme-btn { display: none; }
-.theme-ctrl button { font-size: 15px; line-height: 1; color: #333; }
-html[data-theme="dark"] .theme-ctrl button { color: #e6e6e6; }
 
 /* Bottom column: first-visit hint and dock, stacked from the bottom up. The column lets clicks through to
    the map; the card holding the focus (an open menu) lies on top of the others. */
@@ -108,6 +105,13 @@ html[data-theme="dark"] .theme-ctrl button { color: #e6e6e6; }
 }
 .bottom-stack > .float { position: relative; pointer-events: auto; min-height: 0; }
 .bottom-stack > .float:focus-within { z-index: 5; }
+/* credit for the satellite image (pages from before legal.sources_link carried it) at the dock's right end, shown only while the image is
+   (map3d.js sets html[data-satellite]); light text with a dark halo, readable on any imagery */
+.sat-credit { display: none; align-self: flex-end; margin: 0 4px -4px; pointer-events: auto; font-size: 10px; line-height: 1.25;
+              color: #f2f2f2; text-decoration: none; text-shadow: 0 0 2px #000, 0 0 4px #000; text-align: right; }
+html[data-satellite] .sat-credit { display: block; }
+/* over the satellite image the small links and texts in the corners get the same halo */
+html[data-satellite] .sources-link, html[data-satellite] .legal-corner .legal-links a { color: #f2f2f2; text-shadow: 0 0 2px #000, 0 0 4px #000; }
 
 /* Dock: what the map shows (year, scenario, colours) */
 .dock {
@@ -116,6 +120,22 @@ html[data-theme="dark"] .theme-ctrl button { color: #e6e6e6; }
 .dock-time { display: flex; align-items: center; gap: 10px; }
 .dock-time .year { flex: 1 1 auto; min-width: 0; padding: 0 16px; }   /* room for the end labels */
 .year-label { font-weight: 700; line-height: 1; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+/* the shown year in a speech bubble on the slider's dot (the slider's own tooltip, layout.py: it moves with the
+   dot), its tail pointing down at it */
+.app3d .dock .dash-slider-tooltip {
+  bottom: calc(100% + 8px) !important; padding: 3px 9px; white-space: nowrap; pointer-events: auto; cursor: grab;
+  font-size: 16px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--Dash-Stroke-Strong); border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.app3d .dock .dash-slider-tooltip::before, .app3d .dock .dash-slider-tooltip::after {   /* the tail: border, fill */
+  content: ""; position: absolute; left: 50%; top: 100%; transform: translateX(-50%); pointer-events: none;
+  border: 6px solid transparent; border-bottom: 0;
+}
+.app3d .dock .dash-slider-tooltip::before { border-top: 7px solid var(--Dash-Stroke-Strong); }
+.app3d .dock .dash-slider-tooltip::after { margin-top: -1px; border-top: 7px solid var(--bg); }
+/* room above the dock for the bubble, so it covers neither the first-visit hint nor the credit line above it */
+.bottom-stack > .dock { margin-top: 32px; }
 /* on wide screens the top panel and the dock share one width, centred and clear of the map buttons */
 :root { --bar-w: min(1200px, calc(100vw - 130px)); }
 /* the years up to the shown one as climate stripes (--stripes, one per year over the whole slider, set with the
@@ -145,14 +165,24 @@ html[data-theme="dark"] .theme-ctrl button { color: #e6e6e6; }
 
 /* Colour bar = property switch; its menu unfolds below it */
 .cbar-wrap { position: relative; }
-.cbar-btn { cursor: pointer; border-radius: 6px; padding: 4px 6px; margin: -4px -6px; }
-.cbar-btn:hover, .cbar-btn:focus-visible { background: var(--hover); outline: none; }
+/* the colour bar is a button like the others (frame, fill, corners; one look for all controls below) */
+.cbar-btn { cursor: pointer; border-radius: 8px; padding: 3px 10px 6px; margin: 0;
+            background: var(--bg); border: 1px solid var(--Dash-Stroke-Strong); }
+@media (hover: hover) and (pointer: fine) { .cbar-btn:hover { background: color-mix(in srgb, var(--fg) 8%, var(--bg)); border-color: var(--fg); } }
+.cbar-btn:focus-visible { background: color-mix(in srgb, var(--fg) 8%, var(--bg)); border-color: var(--fg); outline: none; }
+.cbar-btn:focus:not(:focus-visible) { outline: none; }
 .cbar-btn .cbar-label::after { content: " ▾"; color: var(--muted); }
 .cbar { display: grid; gap: 4px; font-size: 11px; }
 .cbar-ramp { height: 10px; border-radius: 3px; border: 1px solid var(--line); }
 .cbar-ticks { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); }
 .cbar-label { color: var(--fg); font-size: 12px; }
 .prop-menu { display: grid; gap: 4px; margin-top: 8px; }
+/* the property menu drops down over the map, like the search results, instead of growing the panel */
+.title-card .prop-menu {
+  position: absolute; top: calc(100% + 12px); left: -8px; right: -8px; margin: 0; padding: 6px; z-index: 6;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
+  max-height: min(420px, 60vh); overflow-y: auto; overscroll-behavior: contain;
+}
 @media (min-width: 641px) {
   .top-stack { align-items: center; }                 /* centred; clear of the map buttons on both sides */
   .title-card {
@@ -161,11 +191,6 @@ html[data-theme="dark"] .theme-ctrl button { color: #e6e6e6; }
   }
   .title-card .glacier-search { flex: 1 1 300px; min-width: 190px; }
   .title-card .cbar-wrap { flex: 1 1 300px; min-width: 190px; }
-  /* the property menu drops down instead of growing the row */
-  .title-card .prop-menu {
-    position: absolute; top: calc(100% + 12px); left: -8px; right: -8px; margin: 0; padding: 6px; z-index: 5;
-    background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
-  }
 }
 .prop-menu.is-hidden { display: none; }
 .prop-opt {
@@ -182,7 +207,8 @@ html[data-theme="dark"] .theme-ctrl button { color: #e6e6e6; }
   font: inherit; font-size: 13px; color: var(--fg); background: transparent; cursor: pointer;
   border: 1px solid var(--line); border-radius: 7px; font-variant-numeric: tabular-nums; line-height: 1.3;
 }
-.sc-btn:hover, .sc-btn:focus-visible { background: var(--hover); outline: none; }
+@media (hover: hover) and (pointer: fine) { .sc-btn:hover { background: var(--hover); } }
+.sc-btn:focus-visible { background: var(--hover); outline: none; }
 .sc-btn-value { color: var(--muted); }
 .sc-btn-chevron { color: var(--muted); font-size: 11px; }
 .sc-menu {
@@ -210,19 +236,16 @@ html[data-theme="dark"] .theme-ctrl button { color: #e6e6e6; }
 .intro .btn { flex: 0 0 auto; }
 .intro.is-hidden { display: none; }
 
-/* Funding logos, always visible under the toolbar on the right */
-.logo-corner { position: absolute; z-index: 2; right: 14px; bottom: 3px; display: flex; gap: 8px; align-items: center; }
-.logo-corner img { height: 18px; width: auto; display: block; }
-.logo-corner .funded-text { font-size: 11px; color: var(--muted); text-shadow: 0 0 3px var(--bg); white-space: nowrap; }
+/* Logos, always visible under the toolbar on the right: IGM and FAU (the EU and ERC emblems are with the funding
+   statement in the Impressum); each file cropped to its drawing, so one height (--logo-h) makes them equally large */
+.logo-corner { --logo-h: 18px; position: absolute; z-index: 2; right: 14px; bottom: 3px; display: flex; gap: 8px; align-items: center; }
+.logo-corner img { height: var(--logo-h); width: auto; display: block; }
 /* FAU and IGM in one colour: white on the dark theme, black on the light one */
 .logo-corner .logo-fau, .logo-corner .logo-igm { filter: brightness(0); }
-html[data-theme="dark"] .logo-corner .logo-fau, html[data-theme="dark"] .logo-corner .logo-igm { filter: brightness(0) invert(0.9); }
+/* over the satellite image (always dark) white in both themes, like the texts beside them */
+html[data-theme="dark"] .logo-corner .logo-fau, html[data-theme="dark"] .logo-corner .logo-igm,
+html[data-satellite] .logo-corner .logo-fau, html[data-satellite] .logo-corner .logo-igm { filter: brightness(0) invert(0.9); }
 .logo-igm-link { display: block; line-height: 0; }
-.logo-corner .logo-igm { height: 24px; }
-/* the ERC/EU logo comes on black; the light theme gets a copy with a transparent background and dark text */
-.logo-corner .logo-erc { border-radius: 0; }
-.logo-corner .logo-erc-light, html[data-theme="light"] .logo-corner .logo-erc-dark { display: none; }
-html[data-theme="light"] .logo-corner .logo-erc-light { display: block; }
 
 /* Legal links, always visible under the toolbar */
 .legal-corner { position: absolute; z-index: 2; left: 14px; bottom: 4px; display: flex; align-items: center; gap: 10px; }
@@ -240,16 +263,31 @@ html[data-theme="light"] .logo-corner .logo-erc-light { display: block; }
   background: color-mix(in srgb, var(--bg) 60%, transparent); border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: none;
 }
+/* its line down to the point under the label (map3d.js TIP_STEM: the popup sits that far above it) and a dot there;
+   the whole label lets the pointer through, or the dot under it would take the hover away from the map */
+.glacier-tip, .glacier-tip .maplibregl-popup-content { pointer-events: none; }
+.glacier-tip .maplibregl-popup-content::after {
+  content: ""; position: absolute; left: 50%; top: 100%; height: 26px; border-left: 1.5px dashed #e0e0e0; opacity: 0.85;
+}   /* ends at the dot's edge (30px minus its radius), and the dot is drawn on top (z-index) */
+.glacier-tip .maplibregl-popup-content::before {
+  content: ""; position: absolute; left: 50%; top: calc(100% + 30px); width: 7px; height: 7px; margin: -3.5px 0 0 -2.75px;
+  border-radius: 50%; background: var(--tip-dot, #e0e0e0); box-shadow: 0 0 0 1.5px #f2f2f2; z-index: 1;
+}
+/* with a mouse the pointer shows the place: no line, no dot (map3d.js TIP_GAP) */
+@media (hover: hover) and (pointer: fine) {
+  .glacier-tip .maplibregl-popup-content::before, .glacier-tip .maplibregl-popup-content::after { display: none; }
+}
 .glacier-tip .tip-name { font-weight: 600; }
 .glacier-tip .tip-here { font-variant-numeric: tabular-nums; }
 .glacier-tip b { font-weight: 600; }
 /* City labels (map3d.js): a dot and the name, for orientation; clicks pass through to the map */
 .city-label { display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; }
+/* white with a dark halo in both themes: the map is always dark (satellite image) */
 .city-name {
-  font-size: 11px; font-style: italic; line-height: 1.2; white-space: nowrap; color: var(--fg);
-  text-shadow: 0 0 2px var(--bg), 0 0 4px var(--bg), 0 0 8px var(--bg);
+  font-size: 11px; font-style: italic; line-height: 1.2; white-space: nowrap; color: #f2f2f2;
+  text-shadow: 0 0 2px #000, 0 0 4px #000, 0 0 8px #000;
 }
-.city-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1.5px var(--bg); }
+.city-dot { width: 6px; height: 6px; border-radius: 50%; background: #f2f2f2; box-shadow: 0 0 0 1.5px #000; }
 
 /* After a restart with new code (map3d.js): offer a reload */
 .update-note {
@@ -266,17 +304,23 @@ html[data-theme="light"] .logo-corner .logo-erc-light { display: block; }
 }
 .peak-name { font-weight: 600; }
 .peak-ele { color: var(--muted); font-variant-numeric: tabular-nums; }
-.peak-stem { width: 0; border-left: 1.5px dashed var(--fg); opacity: 0.75; }
-.peak-label:hover .peak-text { border-color: var(--accent); }
-.peak-label:hover .peak-stem { border-left-color: var(--accent); opacity: 1; }
+.peak-stem { width: 0; border-left: 1.5px dashed #e0e0e0; opacity: 0.85; }   /* bright: the map is always dark */
+/* highlighted like the buttons: in the text colour, under the mouse; on touch screens only while pressed */
+@media (hover: hover) and (pointer: fine) {
+  .peak-label:hover .peak-text { border-color: var(--fg); }
+  .peak-label:hover .peak-stem { border-left-color: #f2f2f2; opacity: 1; }
+}
+@media (hover: none), (pointer: coarse) {
+  .peak-label:active .peak-text { border-color: var(--fg); }
+  .peak-label:active .peak-stem { border-left-color: #f2f2f2; opacity: 1; }
+}
 .app3d .maplibregl-ctrl-attrib { font-size: 9px; line-height: 1.3; }
 html[data-theme="dark"] .maplibregl-ctrl-group { background: #1a1a1a; }
 html[data-theme="dark"] .maplibregl-ctrl-group button + button { border-top-color: #333; }
 html[data-theme="dark"] .maplibregl-ctrl-group .maplibregl-ctrl-icon { filter: invert(1); }
-/* touch screens: MapLibre's 29 px buttons (theme, compass, home) are too small for a finger */
+/* touch screens: MapLibre's 29 px buttons (compass, home) are too small for a finger */
 @media (pointer: coarse) {
   .app3d .maplibregl-ctrl-group button { width: 40px; height: 40px; }
-  .theme-ctrl button { font-size: 18px; }
   html .app3d .home-ctrl .maplibregl-ctrl-icon { background-size: 21px; }   /* outranks html[data-away] */
 }
 
@@ -284,14 +328,13 @@ html[data-theme="dark"] .maplibregl-ctrl-group .maplibregl-ctrl-icon { filter: i
 @media (max-width: 640px) {
   .top-stack { top: 6px; left: 8px; right: 8px; align-items: stretch; }
   .map-title { align-self: center; }
-  .prelim-note { align-self: center; font-size: 11px; }
   .title-card { width: auto; }
   /* the map buttons move below the full-width panel (map3d.js keeps --panel-bottom up to date) */
   .app3d .maplibregl-ctrl-top-right { top: calc(var(--panel-bottom, 150px) - 2px); }
   .bottom-stack { left: 8px; right: 8px; top: 8px; gap: 6px; }
   .dock { padding: 6px 8px 8px; gap: 8px; }
   .dock-time { gap: 8px; }
-  .dock-time .year { padding: 0 12px; }
+  .dock-time .year { padding: 0 12px; --year-pad: 12px; }
   .sc-btn { padding: 5px 8px; gap: 6px; }
   .play-btn { padding-left: 10px; padding-right: 10px; }
   .play-word { display: none; }
@@ -300,26 +343,38 @@ html[data-theme="dark"] .maplibregl-ctrl-group .maplibregl-ctrl-icon { filter: i
   .intro { font-size: 12px; }
 }
 
-/* Phones: legal links and logos share the strip under the toolbar */
+/* The bottom row: the satellite credit (the © link to the sources), the legal links and the logos in one line;
+   where that has no room (map3d.js footFit sets data-foot-wrap) the credit goes on a line of its own above the
+   links, and the dock moves up. The logos are centred on the text either way (map3d.js). */
+.legal-corner .legal-links { flex-wrap: nowrap; white-space: nowrap; }
+.sources-link { white-space: nowrap; }
+/* shortened credit: it gives way (ellipsis), the links keep their width */
+html[data-foot-tight] .sources-link { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html[data-foot-tight] .legal-corner .legal-links { flex: 0 0 auto; }
+html[data-foot-wrap] .legal-corner { flex-direction: column; align-items: flex-start; row-gap: 2px; }   /* column-gap kept: footFit measures with it */
+html[data-foot-wrap] .bottom-stack { bottom: 40px; }
+@media (min-width: 641px) { html[data-foot-wrap] .bottom-stack { bottom: 56px; } }
+/* Phones: smaller links and logos */
 @media (max-width: 640px) {
   .legal-corner { left: 8px; }
+  .sources-link { font-size: 10px; }
   .legal-corner .legal-links { font-size: 10px; gap: 2px 8px; }
-  .logo-corner { right: 8px; gap: 6px; }
-  .logo-corner img { height: 13px; }
-  .logo-corner .funded-text { display: none; }
-  .logo-corner .logo-igm { height: 17px; }
+  .logo-corner { --logo-h: 14px; right: 8px; gap: 6px; }
   .sources-word { display: none; }
 }
 /* narrow phones (360px is common on Android): tighter links and logos, so "Deutsch" keeps clear of the FAU logo */
 @media (max-width: 400px) {
   .legal-corner { gap: 8px; }
   .legal-corner .legal-links { gap: 2px 6px; }
-  .logo-corner img { height: 12px; }
+  .logo-corner { --logo-h: 13px; }
 }
-/* narrow phones (up to 370px, e.g. 360px Android, 320px): the logos go above the links, the year marks get smaller */
+/* very narrow phones (320px): smaller logos, so the German links keep clear of them */
+@media (max-width: 340px) {
+  .logo-corner { --logo-h: 11px; gap: 4px; }
+  .legal-corner .legal-links { gap: 2px 5px; }
+}
+/* narrow phones (up to 370px, e.g. 360px Android, 320px): the year marks get smaller */
 @media (max-width: 370px) {
-  .logo-corner { bottom: 19px; }
-  .bottom-stack { bottom: 38px; }
   .dock .dash-slider-mark { font-size: 10px; }
   .map-title .year-label { font-size: 26px; }
 }
@@ -329,4 +384,288 @@ html[data-theme="dark"] .maplibregl-ctrl-group .maplibregl-ctrl-icon { filter: i
   position: absolute; top: 50%; left: 16px; right: 16px; transform: translateY(-50%); z-index: 1;
   max-width: 420px; margin: 0 auto; padding: 12px 14px; font-size: 14px; line-height: 1.4; text-align: center;
   color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+}
+
+/* search completion (map3d.js updateGhost): the rest of the first result's name, faint, behind the typed text;
+   the same box, font and padding as the field */
+.gs-ghost { position: absolute; inset: 0; display: none; align-items: center; padding: 0 30px 0 31px; z-index: 1;
+            font-size: 13px; font-weight: 600; white-space: pre; overflow: hidden; pointer-events: none; }
+.gs-ghost.is-shown { display: flex; }
+.gs-ghost-typed { color: transparent; }
+.gs-ghost-rest { color: var(--muted); }
+
+/* compass (MapLibre's, which turns its icon with the bearing; not tilted): a round button with a needle, red to
+   the north, drawn for the dark look (not inverted like the other icons) */
+.app3d .maplibregl-ctrl-group:has(> .maplibregl-ctrl-compass) { border-radius: 50%; overflow: hidden; }
+.app3d .maplibregl-ctrl-compass { border-radius: 50%; }
+html .app3d .maplibregl-ctrl-compass .maplibregl-ctrl-icon {
+  filter: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5 15.2 12H8.8z' fill='%23e5483b'/%3E%3Cpath d='M12 21.5 8.8 12h6.4z' fill='%23d6d6d6'/%3E%3C/svg%3E") center / 20px no-repeat;
+}
+@media (hover: none) { html .app3d .maplibregl-ctrl-compass .maplibregl-ctrl-icon { background-size: 26px; } }
+
+/* the other language (legal.lang_button): a small square button like the home button; after the search on wide
+   screens, on phones right of the colour bar, above the home button */
+.lang-btn {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px;
+  font-size: 12px; font-weight: 700; letter-spacing: 0.04em; color: var(--fg); text-decoration: none;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+}
+@media (hover: hover) and (pointer: fine) { .lang-btn:hover { background: var(--hover); border-color: var(--fg); } }
+.lang-btn:focus-visible { background: var(--hover); border-color: var(--fg); outline: none; }
+@media (max-width: 640px) {
+  .title-card { display: grid; grid-template-columns: minmax(0, 1fr) 34px; column-gap: 8px; }
+  .title-card .cbar-wrap { grid-column: 1; grid-row: 1; align-self: center; }
+  .title-card .lang-btn { grid-column: 2; grid-row: 1; align-self: center; }
+  .title-card .glacier-search { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* the home / Great Aletsch button (map3d.js mountHome) right of the search field, as tall as it; the field's
+   own parts make room for it */
+.glacier-search[data-home] { padding-right: 42px; }
+[data-home] .gs-clear { right: 46px; }
+[data-home] .gs-display { right: 72px; }
+[data-home] .gs-ghost { right: 42px; }
+[data-home] .gs-results { right: 42px; }
+.gs-home { position: absolute; right: 0; top: 0; width: 34px; height: 34px; padding: 0; display: block; cursor: pointer;
+           background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+@media (hover: hover) and (pointer: fine) { .gs-home:hover { background: var(--hover); border-color: var(--fg); } }
+.gs-home:focus-visible { background: var(--hover); border-color: var(--fg); outline: none; }
+.gs-home-icon { display: block; width: 100%; height: 100%; }   /* the icons are drawn dark: as they are on the light theme */
+html[data-theme="dark"] .gs-home-icon { filter: invert(1); }
+/* the focus on that button (by keyboard) is not the search being used: no result list, the field as unfocused */
+.glacier-search:has(> .gs-home:focus) .gs-results { display: none; }
+.glacier-search[data-sel-text]:has(> .gs-home:focus) .gs-display { display: flex; }
+.glacier-search[data-sel-text]:has(> .gs-home:focus) .gs-input input { color: transparent; -webkit-text-fill-color: transparent; }
+/* the satellite image's credit in the "© Sources" link (legal.sources_link) while the image is shown: one ©
+   for both, linking to the sources page; on phones without the word "Sources" (style3d.css .sources-word) */
+.sources-sat, .sources-sep { display: none; }
+html[data-satellite] .sources-sat, html[data-satellite] .sources-sep { display: inline; }
+@media (max-width: 640px) { html[data-satellite] .sources-sep { display: none; } }
+
+/* Wide screens: one frame for both bars. The compass sits right of the top bar, centred on it and as tall as the
+   controls in it (search field, home button; --panel-h from map3d.js trackPanelHeight), in the panel look; both
+   bars leave it room on either side. The bottom row
+   (sources, legal links, logos) is larger, the bars above it make room. */
+@media (min-width: 641px) {
+  :root { --side-btn: 34px; --bar-w: min(1200px, calc(100vw - 2 * (var(--side-btn) + 24px))); }
+  .app3d .maplibregl-ctrl-top-right { top: calc(10px + (var(--panel-h, 52px) - var(--side-btn)) / 2); right: 12px; }
+  .app3d .maplibregl-ctrl-top-right .maplibregl-ctrl { margin: 0; }
+  .app3d .maplibregl-ctrl-group:has(> .maplibregl-ctrl-compass) {
+    width: var(--side-btn); height: var(--side-btn);
+    background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
+  }
+  .app3d .maplibregl-ctrl-group > .maplibregl-ctrl-compass { width: 100%; height: 100%; background: none; }
+  html .app3d .maplibregl-ctrl-compass .maplibregl-ctrl-icon { background-size: 22px; }
+
+  .bottom-stack { bottom: 40px; }
+  .legal-corner { left: 16px; bottom: 9px; gap: 14px; }
+  .sources-link, .legal-corner .legal-links { font-size: 13px; }
+  .legal-corner .legal-links { gap: 4px 14px; }
+  .logo-corner { --logo-h: 26px; right: 16px; bottom: 6px; gap: 12px; }
+}
+@media (min-width: 641px) and (max-width: 860px) {
+  .sources-link, .legal-corner .legal-links { font-size: 12px; }
+  .legal-corner, .legal-corner .legal-links { gap: 4px 10px; }
+  .logo-corner { --logo-h: 22px; }
+}
+
+/* ---------------------------------------------------------------- one look for all controls
+   One font everywhere (MapLibre's labels and the browser's buttons would bring Helvetica and Arial); every button
+   and field the same height, corners and frame, filled with the page colour (white on the light theme, black on the
+   dark one) so they stand out on the see-through panels; the frame strong enough to be seen on the light theme. */
+.app3d .maplibregl-map, .app3d button, .app3d input { font-family: inherit; }
+.app3d .btn, .app3d .sc-btn, .app3d .gs-home, .app3d .lang-btn, .app3d .gs-input {
+  height: 34px; border-radius: 8px; background: var(--bg); border: 1px solid var(--Dash-Stroke-Strong);
+}
+.app3d .sc-btn { align-items: center; padding-top: 0; padding-bottom: 0; }
+/* highlighted under the mouse (the search field and the compass too) and when reached with the keyboard; on touch
+   screens only while the finger is down: there a tap leaves the "hover" on the button, and the frame stayed lit */
+.app3d .sc-btn:focus-visible, .app3d .gs-home:focus-visible, .app3d .lang-btn:focus-visible, .app3d .btn:focus-visible {
+  background: color-mix(in srgb, var(--fg) 8%, var(--bg)); border-color: var(--fg); }
+@media (hover: hover) and (pointer: fine) {
+  .app3d .btn:hover, .app3d .sc-btn:hover, .app3d .gs-home:hover, .app3d .lang-btn:hover, .app3d .gs-input:hover,
+  .app3d .maplibregl-ctrl-group:has(> .maplibregl-ctrl-compass):hover {
+    background: color-mix(in srgb, var(--fg) 8%, var(--bg)); border-color: var(--fg); }
+  .app3d .gs-input:hover input { background: transparent; }
+}
+@media (hover: none), (pointer: coarse) {
+  .app3d .btn:active, .app3d .sc-btn:active, .app3d .gs-home:active, .app3d .lang-btn:active, .app3d .cbar-btn:active,
+  .app3d .maplibregl-ctrl-group:has(> .maplibregl-ctrl-compass):active {
+    background: color-mix(in srgb, var(--fg) 8%, var(--bg)); border-color: var(--fg); }
+  .app3d .gs-clear:active { color: var(--fg); background: var(--hover); }
+}
+/* the slider's years after the shown one: muted, but readable (WCAG AA 4.5:1; Dash's own grey had 2.5:1) */
+.app3d .dock .dash-slider-mark-outside-selection { color: var(--muted); opacity: 1; }
+/* Play / pause: drawn icons (a rounded triangle, two rounded bars, as in video players) in the text colour, the
+   same on every device; while playing the button is framed in the text colour; the icon pops in when it changes.
+   On wide screens as wide for "Play" as for "Pause", so it does not jump. */
+.app3d .play-btn { min-width: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+                   font-weight: 600; transition: border-color 0.15s, background-color 0.15s; }
+@media (min-width: 641px) { .app3d .play-btn { min-width: 92px; padding: 0 12px; } }   /* content centred, as wide for Pause */
+.play-icon.is-play, .play-icon.is-pause { flex: 0 0 auto; width: 16px; height: 16px; background: currentColor;
+             -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; animation: play-pop 0.18s ease-out; }
+.play-icon.is-play { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 4.8v14.4c0 .9 1 1.5 1.8 1l11.3-7.2c.7-.5.7-1.5 0-2L8.8 3.8C8 3.3 7 3.9 7 4.8z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 4.8v14.4c0 .9 1 1.5 1.8 1l11.3-7.2c.7-.5.7-1.5 0-2L8.8 3.8C8 3.3 7 3.9 7 4.8z'/%3E%3C/svg%3E"); }
+.play-icon.is-pause { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='5.5' y='4' width='4.6' height='16' rx='1.3'/%3E%3Crect x='13.9' y='4' width='4.6' height='16' rx='1.3'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='5.5' y='4' width='4.6' height='16' rx='1.3'/%3E%3Crect x='13.9' y='4' width='4.6' height='16' rx='1.3'/%3E%3C/svg%3E"); }
+.app3d .play-btn:has(.is-pause) { border-color: var(--fg); }
+.app3d .play-btn:active .play-icon { transform: scale(0.88); }
+@keyframes play-pop { from { transform: scale(0.5); opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .play-icon { animation: none; } }
+/* the compass on the light theme: the south half in mid grey (the light grey vanished on the white dial) */
+html[data-theme="light"] .app3d .maplibregl-ctrl-compass .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5 15.2 12H8.8z' fill='%23e5483b'/%3E%3Cpath d='M12 21.5 8.8 12h6.4z' fill='%23878787'/%3E%3C/svg%3E");
+}
+/* the colour bar button as tall as the search field (34 px): labels and ramp a little tighter */
+.app3d .cbar-btn { height: 34px; padding: 0 10px; display: flex; flex-direction: column; justify-content: center; }
+.app3d .cbar-btn .cbar { gap: 3px; }
+.app3d .cbar-btn .cbar-ticks { line-height: 1.1; }
+.app3d .cbar-btn .cbar-ramp { height: 8px; }
+
+/* ---------------------------------------------------------------- round shapes
+   Pills and circles: the search field, the colour bar, play and scenario with half circles at either end, home and
+   language as circles; the panels around them round at the same centre (17px of the controls + the panel's padding),
+   menus and notes with soft corners. On phones the panels hold two rows: there a large radius instead of a pill. */
+.app3d .float { border-radius: 27px; }
+@media (max-width: 640px) { .app3d .float { border-radius: 22px; } }
+.app3d .gs-input, .app3d .cbar-btn, .app3d .sc-btn, .app3d .btn, .app3d .play-btn { border-radius: 999px; }
+.app3d .gs-input input { border-radius: 999px; }
+.app3d .gs-home, .app3d .lang-btn, .app3d .gs-clear { border-radius: 50%; }
+.app3d .cbar-ramp, .app3d .prop-opt-ramp { border-radius: 999px; }
+.app3d .gs-results, .app3d .title-card .prop-menu, .app3d .sc-menu { border-radius: 18px; }
+.app3d .gs-hit, .app3d .prop-opt, .app3d .sc-opt { border-radius: 12px; }
+.app3d .dock .dash-slider-tooltip { border-radius: 999px; }
+.glacier-tip .maplibregl-popup-content { border-radius: 10px; }
+.peak-text { border-radius: 999px; }
+.app3d .update-note, .app3d .intro, .webgl-note { border-radius: 18px; }
+/* the content clear of the round ends */
+.app3d .cbar-btn { padding-left: 15px; padding-right: 15px; }
+.app3d .sc-btn { padding-left: 14px; padding-right: 12px; }
+
+/* ---------------------------------------------------------------- top: free buttons, no panel
+   The colour bar, the search with home and the language button float on the map on their own, each with a shadow;
+   the panel keeps its size (the compass lines up with it) but draws nothing and lets the
+   map take the clicks between the buttons. Home sits in the search field's round right end, after a thin line. */
+.app3d .top-stack > .title-card {
+  background: none; border: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+  pointer-events: none;
+}
+.app3d .top-stack > .title-card > * { pointer-events: auto; }
+.app3d .cbar-btn, .app3d .gs-input, .app3d .title-card .lang-btn { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
+.app3d .glacier-search[data-home] { padding-right: 0; }
+.app3d .glacier-search[data-home] .gs-input { padding-right: 70px; }
+.app3d .glacier-search[data-home] .gs-input input { padding-right: 0; }
+.app3d [data-home] .gs-clear { right: 38px; }
+.app3d [data-home] .gs-display { right: 70px; }
+.app3d [data-home] .gs-results { right: 0; }
+.app3d [data-home] .gs-ghost { right: 70px; }
+.app3d .glacier-search[data-home] .gs-home,
+.app3d .glacier-search[data-home] .gs-home:hover, .app3d .glacier-search[data-home] .gs-home:active {
+  border: 0; background: transparent; box-shadow: none;
+}
+.app3d .glacier-search[data-home] .gs-home::before {      /* the line between the field and home */
+  content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; border-left: 1px solid var(--line);
+}
+.app3d .glacier-search[data-home] .gs-home:focus-visible { background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--fg); }
+@media (hover: hover) and (pointer: fine) {
+  .app3d .glacier-search[data-home] .gs-home:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+  .app3d .glacier-search:has(.gs-home:hover) .gs-input { border-color: var(--fg); }
+}
+@media (hover: none), (pointer: coarse) {
+  .app3d .glacier-search[data-home] .gs-home:active { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+}
+
+/* ---------------------------------------------------------------- top bar order, compass in the bar
+   Wide screens, one row: search (with home), colour bar, language, compass. Phones, two rows: search and language,
+   below them colour bar and compass. The compass (map3d.js mountCompass) as a round button like the others. */
+@media (min-width: 641px) {
+  .app3d .title-card .glacier-search { order: 1; }
+  .app3d .title-card .cbar-wrap { order: 2; }
+  .app3d .title-card .lang-btn { order: 3; }
+  .app3d .title-card .compass-slot { order: 4; }
+}
+@media (max-width: 640px) {
+  .app3d .title-card { row-gap: 8px; }
+  .app3d .title-card .glacier-search { grid-column: 1; grid-row: 1; }
+  .app3d .title-card .lang-btn { grid-column: 2; grid-row: 1; }
+  .app3d .title-card .cbar-wrap { grid-column: 1; grid-row: 2; }
+  .app3d .title-card .compass-slot { grid-column: 2; grid-row: 2; align-self: center; }
+}
+.app3d .title-card .compass-slot {
+  float: none; margin-top: 0; margin-right: 0; margin-bottom: 0; flex: 0 0 auto;
+  width: 34px; height: 34px; background: var(--bg); border: 1px solid var(--Dash-Stroke-Strong);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.app3d .title-card .compass-slot > .maplibregl-ctrl-compass { width: 100%; height: 100%; background: none; }
+html .app3d .title-card .maplibregl-ctrl-compass .maplibregl-ctrl-icon { background-size: 22px; }
+
+/* the colour bar's menu: its entries as pills too, the menu rounded around them */
+.app3d .prop-opt { border-radius: 999px; padding: 6px 16px 7px; }
+.app3d .title-card .prop-menu { border-radius: 26px; padding: 7px; }
+
+/* ---------------------------------------------------------------- top bar: larger controls (42px)
+   The search (with home) and the colour bar larger than the bottom panel's buttons, the compass
+   as tall, so the row lines up; the search's icon, clear button, selected name and home move with it. */
+.app3d .title-card .gs-input { height: 42px; font-size: 14px; padding-left: 36px; }
+.app3d .title-card .glacier-search[data-home] .gs-input { padding-right: 80px; }
+.app3d .title-card .glacier-search::before { left: 14px; width: 15px; height: 15px; margin-top: -7.5px; }
+.app3d .title-card .gs-display { left: 36px; padding-top: 12px; font-size: 14px; }
+.app3d .title-card [data-home] .gs-display { right: 80px; }
+.app3d .title-card [data-home] .gs-ghost { right: 80px; }
+.app3d .title-card [data-home] .gs-clear { right: 46px; }
+.app3d .title-card .gs-home { width: 42px; height: 42px; }
+.app3d .title-card .glacier-search[data-home] .gs-home::before { top: 10px; bottom: 10px; }
+.app3d .title-card .gs-hit { font-size: 14px; padding: 7px 12px; }
+.app3d .title-card .cbar-btn { height: 42px; padding-left: 18px; padding-right: 18px; }
+.app3d .title-card .cbar { font-size: 12px; gap: 4px; }
+.app3d .title-card .cbar-btn .cbar-ramp { height: 10px; }
+.app3d .title-card .lang-btn { width: 42px; height: 42px; font-size: 13px; }
+.app3d .title-card .compass-slot { width: 42px; height: 42px; }
+html .app3d .title-card .maplibregl-ctrl-compass .maplibregl-ctrl-icon { background-size: 26px; }
+@media (max-width: 640px) { .app3d .title-card { grid-template-columns: minmax(0, 1fr) 42px; } }
+.app3d .title-card .gs-input input { padding-left: 0; }   /* typed text where the selected name is shown (gs-display) */
+
+/* phones: the search and the colour bar across the full width, one above the other; the compass
+   below them on the right */
+@media (max-width: 640px) {
+  .app3d .title-card { grid-template-columns: minmax(0, 1fr); }
+  .app3d .title-card .glacier-search { grid-column: 1; grid-row: 1; }
+  .app3d .title-card .cbar-wrap { grid-column: 1; grid-row: 2; }
+  .app3d .title-card .compass-slot { position: absolute; right: 12px; margin: 0; top: 100%; }
+}
+
+/* phones: no grey or blue rectangle over a tapped button or link (the browser's tap highlight; the buttons show
+   their own state while pressed), and no focus ring left after a tap or click; with the keyboard (focus-visible)
+   the frame in the text colour shows where the focus is */
+html, .app3d, .app3d * { -webkit-tap-highlight-color: transparent; }
+.app3d :focus:not(:focus-visible) { outline: none; }
+.app3d .maplibregl-ctrl button:focus:not(:focus-visible) { box-shadow: none; }
+.app3d .maplibregl-ctrl button:focus-visible { box-shadow: none; outline: none; }
+.app3d .title-card .compass-slot:has(:focus-visible) { border-color: var(--fg); }
+.app3d a:focus-visible, .app3d .peak-label:focus-visible { outline: 1.5px solid var(--fg); outline-offset: 2px; border-radius: 999px; }
+
+/* wide screens: the compass in the top right corner, centred on the bar's height, so the bar holds only the search
+   and the colour bar, two halves of the same width (symmetric over the dock below). The bar leaves the room beside
+   it (--side-btn: the compass's 42px). The compass stays in the bar's markup (map3d.js mountCompass): placed from
+   there, the bar being centred in the window. Phones: below the bars on the right (above). */
+@media (min-width: 641px) {
+  :root { --side-btn: 42px; }
+  .app3d .title-card .compass-slot {
+    position: absolute; top: 50%; margin: -21px 0 0;
+    right: calc(12px - (100vw - var(--bar-w)) / 2);
+  }
+}
+
+/* the global warming on the scenario button and in its menu: a bold pill in the colour of the warming
+   (clientside.py), the number the eye goes to first */
+.app3d .sc-temp {
+  display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 14px; font-weight: 700; line-height: 1.25;
+  font-variant-numeric: tabular-nums; letter-spacing: 0.01em; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.app3d .sc-btn { align-items: center; }
+.app3d .sc-btn-value, .app3d .sc-opt-value { display: inline-flex; align-items: center; }
+.app3d .sc-opt { align-items: center; }
+@media (max-width: 480px) {      /* phones: a smaller pill, so the year slider keeps room for its labels */
+  .app3d .sc-temp { font-size: 12px; padding: 1px 6px; }
+  .app3d .sc-btn { gap: 5px; padding-left: 10px; padding-right: 8px; }
 }

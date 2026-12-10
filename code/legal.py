@@ -24,18 +24,20 @@ OTHER.update({v: k for k, v in OTHER.items()})
 # where the data sources are listed (the © link on the map)
 SOURCES_URL = {"en": "/imprint#sources", "de": "/impressum#quellen"}
 SOURCES_TITLE = {
-    "en": ("Sources: glacier outlines RGI 7.0 (CC BY 4.0); terrain: Terrain Tiles (Mapzen, AWS) "
+    "en": ("Sources: glacier model: FROST with IGM, the Instructed Glacier Model; mass balance: OGGM, Hugonnet et al. (2021); "
+           "bed: IceBoost v2.0; climate: GSWP3-W5E5, ISIMIP3b; glacier outlines RGI 7.0 (CC BY 4.0); terrain: Terrain Tiles (Mapzen, AWS) "
            "incl. EU-DEM (Copernicus) and DGM Austria (CC BY 4.0); peaks: © OpenStreetMap contributors (ODbL); "
-           "observed warming: MeteoSwiss; map: MapLibre"),
-    "de": ("Quellen: Gletscherumrisse RGI 7.0 (CC BY 4.0); Gelände: Terrain Tiles (Mapzen, AWS) "
+           "global warming: IPCC AR6; Alpine warming: MeteoSwiss; satellite image: Esri, Maxar, Earthstar Geographics; map: MapLibre"),
+    "de": ("Quellen: Gletschermodell: FROST mit IGM, dem Instructed Glacier Model; Massenbilanz: OGGM, Hugonnet et al. (2021); "
+           "Gletscherbett: IceBoost v2.0; Klima: GSWP3-W5E5, ISIMIP3b; Gletscherumrisse RGI 7.0 (CC BY 4.0); Gelände: Terrain Tiles (Mapzen, AWS) "
            "mit EU-DEM (Copernicus) und DGM Österreich (CC BY 4.0); Gipfel: © OpenStreetMap-Mitwirkende (ODbL); "
-           "beobachtete Erwärmung: MeteoSchweiz; Karte: MapLibre"),
+           "globale Erwärmung: IPCC AR6; Erwärmung der Alpen: MeteoSchweiz; Satellitenbild: Esri, Maxar, Earthstar Geographics; Karte: MapLibre"),
 }
 SOURCES_LABEL = {"en": "Data sources and licences", "de": "Datenquellen und Lizenzen"}
 SOURCES_WORD = {"en": "Sources", "de": "Quellen"}
 
 # the dashboard per language (layout.py), and the switch to the other language
-HOME = {"en": "/", "de": "/de"}
+HOME = {"en": "/en", "de": "/de"}   # the map in that language ("/" follows the browser's, layout.lang_of)
 
 
 def _contact(lang):
@@ -70,12 +72,33 @@ _RGI = ('RGI 7.0 Consortium (2023): Randolph Glacier Inventory – A Dataset of 
 _SWISSMEAN = ('MeteoSwiss, <a href="https://doi.org/10.18751/Climate/Timeseries/CHTM/1.4">Area-mean temperatures of '
               'Switzerland</a> (CHTM 1.4)')
 _TERRAIN = '<a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a> (Mapzen, AWS Open Data)'
+# the EU emblem and the ERC logo beside the funding statement (EU visibility rules; the map itself shows only IGM
+# and FAU)
+_FUNDING_LOGOS = ('<p class="funding-logos"><img src="/assets/logo_eu.svg" alt="European Union" height="40">'
+                  '<img src="/assets/logo_erc.png" alt="European Research Council" height="40"></p>')
+
 _TERRAIN_CREDIT = ("Produced using Copernicus data and information funded by the European Union – EU-DEM layers; "
                    "© offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich")
 _TERRAIN_ALL = '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">'
 _OSM = ('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende',
         '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors')
 _ODBL = '<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>'
+_IGM = ('<a href="https://igm-model.org">IGM</a>, {the} Instructed Glacier Model (Jouvet et al., 2022, '
+        '<a href="https://doi.org/10.1017/jog.2021.120">doi:10.1017/jog.2021.120</a>)')
+# the model run shown (the whole-Alps FROST run, December 2026): model, mass balance, bed and climate
+_FROST = '<a href="https://github.com/oskarframes/FROST">FROST</a>'
+_HUGONNET = ('Hugonnet et al. (2021), <a href="https://doi.org/10.1038/s41586-021-03436-z">'
+             'doi:10.1038/s41586-021-03436-z</a>')
+_OGGM = ('<a href="https://oggm.org">OGGM</a> (Maussion et al., 2019, '
+         '<a href="https://doi.org/10.5194/gmd-12-909-2019">doi:10.5194/gmd-12-909-2019</a>)')
+_ISIMIP = ('<a href="https://www.isimip.org">ISIMIP3b</a> ({adj} Lange, 2019, '
+           '<a href="https://doi.org/10.5194/gmd-12-3055-2019">doi:10.5194/gmd-12-3055-2019</a>)')
+_IPCC = tuple(f'IPCC ({w}, <a href="https://doi.org/10.1017/9781009157896.001">doi:10.1017/9781009157896.001</a>)'
+              for w in ("Weltklimarat, 6. Sachstandsbericht, Arbeitsgruppe I, Zusammenfassung für die politische "
+                        "Entscheidungsfindung, Tabelle SPM.1",
+                        "Sixth Assessment Report, Working Group I, Summary for Policymakers, Table SPM.1"))
+_ESRI = ('<a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9">World Imagery</a>: '
+         'Esri, Maxar, Earthstar Geographics and the GIS User Community')
 _FRAGILE = '<a href="https://cordis.europa.eu/project/id/948290">FRAGILE</a>'
 
 BODIES = {
@@ -99,18 +122,26 @@ Hochschulinnovationsgesetzes (BayHIG) eine staatliche Einrichtung und zugleich e
 <h2 id="quellen">Daten und Quellen</h2>
 <p>Die Modellergebnisse sind vorläufig: Sie stammen aus laufender Forschung und können sich ändern, wenn das Modell
 und seine Eingangsdaten verbessert werden.</p>
+<p>Gletschermodell: Die Modellrechnungen wurden mit {_FROST} erstellt, der Eisfluss mit {_IGM.format(the="dem")}.
+Oberflächenmassenbilanz: Temperaturindex-Modell aus {_OGGM}, je Gletscher kalibriert an den Höhenänderungen
+2000–2020 von {_HUGONNET}. Gletscherbett: Eisdicke aus IceBoost v2.0, mit denselben Höhenänderungen auf das Jahr 2000
+gebracht.</p>
+<p>Klima: bis 2019 GSWP3-W5E5; ab 2020 je Szenario (SSP1-2.6, SSP2-4.5, SSP3-7.0, SSP5-8.5) das Mittel der
+Klimamodelle aus {_ISIMIP.format(adj="biaskorrigiert nach")}: Monatswerte von Temperatur und Niederschlag, 13 Modelle,
+8 für SSP2-4.5.</p>
 <p>Gletscherumrisse: {_RGI} ({_CC_BY}).</p>
 <p>Geländemodell: {_TERRAIN} aus SRTM, GMTED2010, ETOPO1 und EU-DEM, ergänzt um das Gletscherbett aus den
 Modellrechnungen. Enthält: {_TERRAIN_CREDIT} ({_CC_BY}). {_TERRAIN_ALL}Vollständige Quellenangaben</a>.</p>
 <p>Gipfel in der Suche: {_OSM[0]} ({_ODBL}).</p>
-<p>Erwärmung seit vorindustrieller Zeit (Szenario-Taste und Jahresleiste, gemittelt über die 11 Jahre um jedes
-Jahr): die Erwärmung im Klimamodell gegenüber 2000–2019 plus die beobachtete Erwärmung von 1871–1900 bis 2000–2019 (+2,1 °C), berechnet aus {_SWISSMEAN}.</p>
-<p>Bewegte Linien auf der Karte der Fließgeschwindigkeit: Sie bewegen sich mit der Oberflächengeschwindigkeit im
-Modell, im Zeitraffer: Eine Sekunde zeigt drei Jahre Fließen. Das Modell liefert nur den Betrag, daher folgt ihre Richtung dem Gefälle der
-Eisoberfläche, geglättet über einige hundert Meter; so fließt Gletschereis in guter Näherung.</p>
+<p>Globale Erwärmung (Szenario-Taste): gegenüber 1850–1900, die beste Schätzung des {_IPCC[0]}: beobachtet 2001–2020 und
+2011–2020, je Szenario die Mittel von 2021–2040, 2041–2060 und 2081–2100, dazwischen linear interpoliert.</p>
+<p>Erwärmung der Alpen seit vorindustrieller Zeit (Farben der Jahresleiste, gemittelt über die 11 Jahre um jedes
+Jahr): die Erwärmung in den Klimaszenarien gegenüber 2000–2019 plus die beobachtete Erwärmung von 1871–1900 bis 2000–2019 (+2,1 °C), berechnet aus {_SWISSMEAN}.</p>
+<p>Satellitenbild: {_ESRI}, über unseren Server geladen und zwischengespeichert, farblich an die Übersicht angeglichen. Die Gletscher des Bildes sind überdeckt: dort zeigt die Karte den modellierten Felsuntergrund, in seinen Mulden Seen bis zur Überlaufhöhe (berechnet, nicht beobachtet), darüber das modellierte Eis des gewählten Jahres.</p>
 <p>Kartenbibliothek: <a href="https://maplibre.org">MapLibre GL JS</a> (BSD-3-Clause).</p>
 
 <h2>Förderung</h2>
+{_FUNDING_LOGOS}
 <p>Dieses Projekt wurde vom Europäischen Forschungsrat (ERC) im Rahmen des Forschungs- und Innovationsprogramms
 Horizont 2020 der Europäischen Union gefördert (Finanzhilfevereinbarung Nr. 948290, {_FRAGILE}). Die Inhalte
 geben ausschließlich die Sicht der Autorinnen und Autoren wieder; die Exekutivagentur des Europäischen
@@ -144,22 +175,22 @@ mit anderen Daten zusammengeführt.</p>
 <p>Rechtsgrundlage ist Art. 6 Abs. 1 UAbs. 1 lit. e DSGVO in Verbindung mit Art. 4 Abs. 1 BayDSG.
 Die Logdateien werden nach 14 Tagen automatisch gelöscht.</p>
 <p>Zusätzlich führt der Webserver eine anonymisierte Logdatei für Zugriffsstatistiken (Anzahl der Abrufe,
-ungefähre Herkunft nach Land und Stadt, Gerätetyp). Darin wird die IP-Adresse vor dem Speichern gekürzt
+welche Gletscher ausgewählt werden, ungefähre Herkunft nach Land und Stadt, Gerätetyp). Darin wird die IP-Adresse vor dem Speichern gekürzt
 (IPv4: letztes Byte, IPv6: alles nach den ersten 48 Bit wird auf Null gesetzt), sodass sie keiner Person mehr
 zugeordnet werden kann. Diese Logdatei wird nach einem Jahr automatisch gelöscht.</p>
 
 <h2>Kartendienste</h2>
-<p>Das Geländemodell (Terrain Tiles, bereitgestellt über Amazon Web Services) ruft unser eigener Server ab
-und speichert es zwischen; die Kartenbibliothek MapLibre liefern wir selbst aus. Ihr Browser lädt alle Inhalte
-dieser Website von unserem Server. Dabei werden keine Daten über Sie an Dritte übermittelt.</p>
+<p>Das Geländemodell (Terrain Tiles, bereitgestellt über Amazon Web Services) und das Satellitenbild (World
+Imagery der Esri Inc.) ruft unser eigener Server ab und speichert sie zwischen; die Kartenbibliothek MapLibre
+liefern wir selbst aus. Ihr Browser lädt alle Inhalte dieser Website von unserem Server. Dabei werden keine Daten
+über Sie an Dritte übermittelt; Esri und Amazon sehen nur die Anfragen unseres Servers.</p>
 
 <h2>Lokaler Speicher, Cookies</h2>
 <p>Diese Website setzt keine Cookies und verwendet keine Analyse- oder Tracking-Dienste. Im lokalen Speicher
-Ihres Browsers werden zwei Einstellungen abgelegt: die gewählte Darstellung (hell/dunkel, mit dem Zeitpunkt
-der Wahl) und, ob Sie den
-Hinweis beim ersten Besuch geschlossen haben. Sie werden nicht an uns übertragen und dienen nur dazu, die
+Ihres Browsers wird eine Einstellung abgelegt: ob Sie den Hinweis beim ersten Besuch geschlossen haben. Sie wird nicht an uns übertragen und dient nur dazu, die
 Website so anzuzeigen, wie Sie es gewählt haben (§ 25 Abs. 2 Nr. 2 TDDDG). Sie können sie jederzeit in Ihren
-Browsereinstellungen löschen.</p>
+Browsereinstellungen löschen. Frühere Versionen dieser Website haben dort auch die Wahl hell/dunkel und
+Satellitenbild abgelegt; diese Einträge werden nicht mehr gelesen.</p>
 
 <h2>Ihre Rechte</h2>
 <p>Sie haben das Recht auf Auskunft (Art. 15 DSGVO), Berichtigung (Art. 16), Löschung (Art. 17),
@@ -228,18 +259,26 @@ President, Prof. Dr. Joachim Hornegger.</p>
 <h2 id="sources">Data and sources</h2>
 <p>The model results are preliminary: they come from ongoing research and may change as the model and its input
 data are improved.</p>
+<p>Glacier model: the model runs were made with {_FROST}, the ice flow with {_IGM.format(the="the")}.
+Surface mass balance: temperature-index model from {_OGGM}, calibrated per glacier on the elevation changes
+2000–2020 of {_HUGONNET}. Glacier bed: ice thickness from IceBoost v2.0, brought to the year 2000 with the same
+elevation changes.</p>
+<p>Climate: up to 2019 GSWP3-W5E5; from 2020 per scenario (SSP1-2.6, SSP2-4.5, SSP3-7.0, SSP5-8.5) the mean of the
+climate models of {_ISIMIP.format(adj="bias-adjusted after")}: monthly temperature and precipitation, 13 models,
+8 for SSP2-4.5.</p>
 <p>Glacier outlines: {_RGI} ({_CC_BY}).</p>
 <p>Terrain: {_TERRAIN} from SRTM, GMTED2010, ETOPO1 and EU-DEM, with the glacier bed from the model runs
 merged in. Contains: {_TERRAIN_CREDIT} ({_CC_BY}). {_TERRAIN_ALL}Full attribution</a>.</p>
 <p>Peaks in the search: {_OSM[1]} ({_ODBL}).</p>
-<p>Warming since pre-industrial times (scenario button and year slider, averaged over the 11 years around each
-year): the climate model's warming against 2000–2019 plus the observed warming from 1871–1900 to 2000–2019 (+2.1 °C), computed from {_SWISSMEAN}.</p>
-<p>Moving lines on the velocity map: they move with the model's surface velocity, as a time-lapse in which one
-second shows three years of flow. The model gives the speed only, so their direction is the downhill direction of the ice surface,
-smoothed over a few hundred metres, which is how glacier ice flows to a good approximation.</p>
+<p>Global warming (scenario button): against 1850–1900, the best estimate of the {_IPCC[1]}: observed for 2001–2020 and
+2011–2020, per scenario the means of 2021–2040, 2041–2060 and 2081–2100, interpolated linearly in between.</p>
+<p>Warming of the Alps since pre-industrial times (colours of the year slider, averaged over the 11 years around each
+year): the warming in the climate scenarios against 2000–2019 plus the observed warming from 1871–1900 to 2000–2019 (+2.1 °C), computed from {_SWISSMEAN}.</p>
+<p>Satellite image: {_ESRI}, loaded and cached through our server, colours matched to the overview. The image's glaciers are covered: there the map shows the modelled bedrock, with lakes in its hollows up to their spill level (computed, not observed), and on top the modelled ice of the chosen year.</p>
 <p>Map library: <a href="https://maplibre.org">MapLibre GL JS</a> (BSD-3-Clause).</p>
 
 <h2>Funding</h2>
+{_FUNDING_LOGOS}
 <p>This project has received funding from the European Research Council (ERC) under the European Union's
 Horizon 2020 research and innovation programme (grant agreement No 948290, {_FRAGILE}). The content reflects
 only the authors' view; the European Research Council Executive Agency (ERCEA) is not responsible for any use
@@ -271,22 +310,23 @@ identification (user agent). The map and model data requested while you use the 
 serve the secure operation of the site and the analysis of errors and are not combined with other data.</p>
 <p>The legal basis is Art. 6 (1) subpara. 1 (e) GDPR in conjunction with Art. 4 (1) BayDSG.
 The log files are deleted automatically after 14 days.</p>
-<p>In addition, the web server keeps an anonymised log file for access statistics (number of visits, approximate
-origin by country and city, device type). In it, the IP address is shortened before it is stored (IPv4: the
+<p>In addition, the web server keeps an anonymised log file for access statistics (number of visits, which
+glaciers are selected, approximate origin by country and city, device type). In it, the IP address is shortened before it is stored (IPv4: the
 last byte, IPv6: everything after the first 48 bits is set to zero), so it can no longer be linked to a person.
 This log file is deleted automatically after one year.</p>
 
 <h2>Map services</h2>
-<p>The terrain (Terrain Tiles, provided via Amazon Web Services) is fetched and cached by our own server; we
-serve the map library MapLibre ourselves. Your browser loads all content of this website from our server.
-No data about you are passed on to third parties.</p>
+<p>The terrain (Terrain Tiles, provided via Amazon Web Services) and the satellite image (World Imagery by Esri
+Inc.) are fetched and cached by our own server; we serve the map library MapLibre ourselves. Your browser loads
+all content of this website from our server. No data about you are passed on to third parties; Esri and Amazon
+only see our server's requests.</p>
 
 <h2>Local storage, cookies</h2>
-<p>This website sets no cookies and uses no analytics or tracking services. Two settings are kept in your
-browser's local storage: the chosen appearance (light/dark, with the time it was chosen) and whether you
-closed the hint shown on your
-first visit. They are not sent to us and only serve to show the website the way you chose (§ 25 (2) no. 2
-TDDDG). You can delete them at any time in your browser settings.</p>
+<p>This website sets no cookies and uses no analytics or tracking services. One setting is kept in your
+browser's local storage: whether you closed the hint shown on your first visit. It is not sent to us and only
+serves to show the website the way you chose (§ 25 (2) no. 2
+TDDDG). You can delete it at any time in your browser settings. Earlier versions of this website also kept the
+light/dark and satellite choices there; these entries are no longer read.</p>
 
 <h2>Your rights</h2>
 <p>You have the right of access (Art. 15 GDPR), rectification (Art. 16), erasure (Art. 17), restriction of
@@ -334,13 +374,19 @@ self-assessment.</p>
 """,
 }
 
+# light or dark as the visitor's system or browser is set (prefers-color-scheme), also when that changes while the
+# page is open; dark without a preference or without JavaScript. In <head>, before the styles, so there is no flash.
+THEME_SCRIPT = ("<script>(function(){var d=document.documentElement,m=window.matchMedia&&"
+                "matchMedia('(prefers-color-scheme: light)'),s=function(){d.dataset.theme=m&&m.matches?'light':'dark'};"
+                "s();if(m&&m.addEventListener)m.addEventListener('change',s)})();</script>")
+
 TEMPLATE = """<!DOCTYPE html>
 <html lang="{lang}" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{theme_script}
 <title>{title} · Glacier Dashboard</title>
-<script>try{{var t=JSON.parse(localStorage.getItem("theme"));if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}}catch(e){{}}</script>
 <link rel="icon" type="image/x-icon" href="/assets/favicon.ico">
 <link rel="icon" type="image/png" sizes="512x512" href="/assets/icon-512.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
@@ -361,22 +407,29 @@ LANG_LABEL = {"de": "Deutsch", "en": "English"}
 
 
 def legal_links(lang):
-    """Footer links of the dashboard as Dash components: the legal pages in its language, then the dashboard in
-    the other language (map3d.js keeps the current view in that link)."""
+    """Footer links of the dashboard as Dash components: the legal pages in its language (which follows the
+    browser's, layout.lang_of; each legal page links to the other language's)."""
     from dash import html
-    other = "en" if lang == "de" else "de"
     return html.Nav(className="legal-links", children=[
-        *[html.A(title, href=f"/{slug}") for slug, title in PAGES[lang].items()],
-        html.A(LANG_LABEL[other], href=HOME[other], lang=other, hrefLang=other, className="lang-switch"),
-    ])
+        html.A(title, href=f"/{slug}") for slug, title in PAGES[lang].items()])
+
+
+# the satellite image's credit, in the "© Sources" line while the image is shown (Esri's terms: visible on the map);
+# that the ice-free ground and lakes are modelled is said on the sources page and in the link's tooltip
+SAT_SHORT = "Esri, Maxar, Earthstar Geographics"
+SAT_MODELLED = {"en": "Satellite image: ice-free ground and lakes under the glaciers modelled",
+                "de": "Satellitenbild: eisfreier Grund und Seen unter den Gletschern modelliert"}
 
 
 def sources_link(lang):
-    """The small "© Sources" on the map (only © on phones, style3d.css), linking to the data sources."""
+    """The small "© Esri, Maxar, Earthstar Geographics · Sources" on the map, linking to the data sources: the
+    imagery credit only while the satellite image is shown (html[data-satellite], map3d.js), "Sources" not on
+    phones (style3d.css)."""
     from dash import html
-    return html.A(["©", html.Span(f" {SOURCES_WORD[lang]}", className="sources-word")], href=SOURCES_URL[lang],
-                  className="sources-link", title=SOURCES_TITLE[lang],
-                  **{"aria-label": SOURCES_LABEL[lang]})
+    return html.A(["©", html.Span(f" {SAT_SHORT}", className="sources-sat"),
+                   html.Span(" ·", className="sources-sep"), html.Span(f" {SOURCES_WORD[lang]}", className="sources-word")],
+                  href=SOURCES_URL[lang], className="sources-link", title=f"{SOURCES_TITLE[lang]}\n{SAT_MODELLED[lang]}",
+                  **{"aria-label": f"{SOURCES_LABEL[lang]} (© {SAT_SHORT})"})
 
 
 def register(server, css_url):
@@ -384,7 +437,7 @@ def register(server, css_url):
         other_lang = "en" if lang == "de" else "de"
         nav = "".join(f'<a href="/{slug}">{title}</a>' for slug, title in pages.items())
         for slug, title in pages.items():
-            page = TEMPLATE.format(lang=lang, title=title, css=css_url, body=BODIES[slug], nav=nav, back=BACK[lang],
+            page = TEMPLATE.format(lang=lang, theme_script=THEME_SCRIPT, title=title, css=css_url, body=BODIES[slug], nav=nav, back=BACK[lang],
                                    home=HOME[lang],
                                    other=OTHER[slug], other_lang=other_lang, other_label=LANG_LABEL[other_lang])
             server.add_url_rule(f"/{slug}", endpoint=f"legal_{slug}", view_func=lambda page=page: page)

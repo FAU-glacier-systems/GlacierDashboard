@@ -13,7 +13,7 @@ from werkzeug.security import safe_join
 from . import config
 
 from .colours import VAR_STYLE
-from .store import GLACIER_IDS, GLACIERS
+from .store import DATA_VERSION, GLACIER_IDS, GLACIERS
 from .terrain import DEM_MAXZOOM, TERRAIN_VERSION, coarse_terrain, merged_terrain, tile_served
 
 ASSETS3D_DIR = config.CODE_DIR / "assets3d"
@@ -36,7 +36,7 @@ PEAKS_URL = f"/api3d/peaks/{hashlib.sha1(_PEAKS).hexdigest()[:10]}.json"
 # The version of what is deployed: a hash of the code, assets and peak list, the same in every worker. A page
 # carries the one it was built with (layout.py); map3d.js compares it with /api3d/version and asks the visitor to
 # reload once a restart brought new code, instead of failing on callbacks that no longer exist.
-_h = hashlib.sha1(_PEAKS)
+_h = hashlib.sha1(_PEAKS + DATA_VERSION.encode())         # new data: a new version too
 for _f in sorted(p for p in config.CODE_DIR.rglob("*") if p.suffix in (".py", ".js", ".css") and p.is_file()):
     _h.update(str(_f.relative_to(config.CODE_DIR)).encode() + _f.read_bytes())
 BUILD = _h.hexdigest()[:12]
@@ -57,8 +57,8 @@ def _ids_arg():
     return out
 
 
-def _binary(chunks):
-    data = gzip.compress(b"".join(chunks), compresslevel=3)
+def _binary(chunks, level=3):
+    data = gzip.compress(b"".join(chunks), compresslevel=level)
     return Response(data, mimetype="application/octet-stream",
                     headers={"Content-Encoding": "gzip", "Cache-Control": "public, max-age=86400"})
 
@@ -73,13 +73,13 @@ def static3d(name):
     return send_from_directory(ASSETS3D_DIR, name, max_age=31536000 if fixed else 60)
 
 
-@bp.route("/api3d/terrain/<version>/<int:z>/<int:x>/<int:y>.png")
+@bp.route("/api3d/terrain/<version>/<int:z>/<int:x>/<int:y>.webp")
 def api_terrain(version, z, x, y):
     if version != TERRAIN_VERSION or not (0 <= z <= DEM_MAXZOOM and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
         abort(404)
     # outside the Alps: coarse terrain only, so the whole world is never fetched and stored (terrain.py)
     data = merged_terrain(z, x, y) if tile_served(z, x, y) else coarse_terrain(z, x, y)
-    return Response(data, mimetype="image/png", headers={"Cache-Control": "public, max-age=604800"})
+    return Response(data, mimetype="image/webp", headers={"Cache-Control": "public, max-age=604800"})
 
 
 @bp.route("/api3d/version")
@@ -97,8 +97,19 @@ def api_peaks(version):
 
 @bp.route("/api3d/beds")
 def api_beds():
-    """Bedrock of several glaciers (float32, every stride-th cell), concatenated in the order asked."""
-    return _binary([np.ascontiguousarray(GLACIERS[i].topg[::s, ::s], dtype="<f4").tobytes() for i, s in _ids_arg()])
+    """Bedrock of several glaciers (every stride-th cell), concatenated in the order asked.
+
+    enc=d16 (map3d.js): per glacier the heights in decimetres as uint16 differences from the cell before (row
+    after row, the first from 0, modulo 2**16), which gzip packs to about 55% of float32: the most of a first
+    visit after the terrain. 5 cm at most off, never visible. Without it float32, for pages from before."""
+    ids = _ids_arg()
+    if request.args.get("enc") != "d16":
+        return _binary([np.ascontiguousarray(GLACIERS[i].topg[::s, ::s], dtype="<f4").tobytes() for i, s in ids])
+    chunks = []
+    for i, s in ids:
+        dm = np.clip(np.round(np.asarray(GLACIERS[i].topg[::s, ::s], np.float64).ravel() * 10), 0, 65535)
+        chunks.append((np.diff(dm.astype(np.int64), prepend=0) & 0xFFFF).astype("<u2").tobytes())
+    return _binary(chunks, level=6)                       # kept by nginx: compressed once per URL
 
 
 @bp.route("/api3d/frames")
@@ -117,8 +128,8 @@ def api_frames():
     chunks = []
     for i, s in ids:
         g = GLACIERS[i]
-        chunks.append(np.ascontiguousarray(g.thk[si, yi, ::s, ::s], dtype="<u2").tobytes())
+        chunks.append(np.ascontiguousarray(g.slice("thk", si, yi)[::s, ::s], dtype="<u2").tobytes())
         if var != "thk":
-            p = np.ascontiguousarray(g.prop(var)[si, yi, ::s, ::s]).tobytes()
+            p = np.ascontiguousarray(g.slice(var, si, yi)[::s, ::s]).tobytes()
             chunks.append(p + (b"\0" if len(p) % 2 else b""))
     return _binary(chunks)

@@ -20,7 +20,13 @@ DEM_MAXZOOM = 12            # z12 is about 26 m per pixel in the Alps, close to 
 # The model bedrock is merged into the terrain tiles at every zoom level: the raw DEM still contains the ice
 # surface of about 2000, which lies tens of metres above the modelled ice, and MapLibre uses coarse tiles
 # for distant parts of a tilted view and while finer tiles load.
-TERRAIN_VERSION = "v3"      # part of the tile URL; bump when the merge changes, so all caches start over
+TERRAIN_VERSION = "v6"      # part of the tile URL; bump when the merge changes, so all caches start over
+# Stored tiles of an earlier version with the same terrain in another format are re-encoded, not merged again
+# (v5: lossless WebP of v4's PNG). v6 has the bedrock of another model run (the whole-Alps FROST run, IceBoost v2):
+# merged anew, nothing taken over.
+PREVIOUS_TERRAIN_VERSION = None
+PREVIOUS_TERRAIN_EXT = "webp"
+TERRAIN_EXT = "webp"
 # Full-resolution terrain is served for the Alps and their surroundings only (west, south, east, north): every
 # tile is fetched from the open DEM and kept on disk, so fine tiles for the whole world would fill it. The rest of
 # the world has terrain up to WORLD_MAXZOOM (about 22 000 tiles in all); finer tiles there are enlarged from it
@@ -86,12 +92,17 @@ def decode_terrarium(data):
 
 
 def encode_terrarium(elev):
-    v = np.clip(elev, -11000, 9000).astype(np.float64) + 32768
+    """Whole metres (blue channel 0): the fractions were noise to PNG, and with them the close-up tiles were 40%
+    larger (the largest part of a first visit). Invisible: the satellite image does not use the terrain's shading,
+    and the glaciers stand on their own bedrock (/api3d/beds).
+    Lossless WebP: the same pixels as PNG at about 72% of the size; effort 4/50 is as small as the slowest setting
+    and encodes faster than PNG did (about 60 ms per tile)."""
+    v = np.round(np.clip(elev, -11000, 9000).astype(np.float64)) + 32768
     r = np.floor(v / 256)
-    g = np.floor(v - r * 256)
-    b = np.floor((v - r * 256 - g) * 256)
+    g = v - r * 256
     buf = io.BytesIO()
-    Image.fromarray(np.stack([r, g, b], axis=-1).astype(np.uint8), "RGB").save(buf, format="PNG", compress_level=6)
+    Image.fromarray(np.stack([r, g, np.zeros_like(r)], axis=-1).astype(np.uint8), "RGB").save(
+        buf, format="WEBP", lossless=True, method=4, quality=50)   # once per tile: they are stored
     return buf.getvalue()
 
 
@@ -115,9 +126,14 @@ def despike(elev, z, y):
 
 def merged_terrain(z, x, y):
     """Terrain tile: the open DEM without its spikes, with the bedrock of every glacier footprint merged in."""
-    path = CACHE_DIR / f"terrain_{TERRAIN_VERSION}" / str(z) / str(x) / f"{y}.png"
+    path = CACHE_DIR / f"terrain_{TERRAIN_VERSION}" / str(z) / str(x) / f"{y}.{TERRAIN_EXT}"
     if path.is_file():
         return path.read_bytes()
+    prev = PREVIOUS_TERRAIN_VERSION and CACHE_DIR / f"terrain_{PREVIOUS_TERRAIN_VERSION}" / str(z) / str(x) / f"{y}.{PREVIOUS_TERRAIN_EXT}"
+    if prev and prev.is_file():                        # the same terrain in the former format: only re-encoded
+        data = encode_terrarium(decode_terrarium(prev.read_bytes()))
+        _write_atomic(path, data)
+        return data
     elev = despike(decode_terrarium(dem_tile_bytes(z, x, y)), z, y)
     utm = {}
     for g in glaciers_in(*tile_bounds(z, x, y)):

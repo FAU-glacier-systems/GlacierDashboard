@@ -10,9 +10,11 @@ import pandas as pd
 
 CODE_DIR = Path(__file__).resolve().parent.parent           # .../dashboard/code
 DATA_DIR = CODE_DIR.parent / "data"
-GLACIERS_CSV = DATA_DIR / "glacier_location_and_name" / "glaciers_region11_alps.csv"
+# the data set: the glacier list, the store and the peaks; another set (e.g. a new model run checked on a second
+# instance before it goes live) through the environment
+GLACIERS_CSV = Path(os.environ.get("GLACIERS_CSV", DATA_DIR / "glacier_location_and_name" / "glaciers_frost_alps_1km2.csv"))
 STORE_DIR = Path(os.environ.get("GLACIER_STORE_DIR", DATA_DIR / "glacier_store"))
-PEAKS_JSON = DATA_DIR / "peaks" / "peaks_region11_alps.json"     # tools/build_peaks.py
+PEAKS_JSON = Path(os.environ.get("PEAKS_JSON", DATA_DIR / "peaks" / "peaks_alps1km2.json"))   # tools/build_peaks.py
 
 
 def log(*a):
@@ -39,9 +41,6 @@ VAR_LABELS = {
 }
 DEFAULT_VAR = "thk"
 
-SCENARIO_LABELS = {"rcp_2_6": "RCP 2.6", "rcp_4_5": "RCP 4.5", "rcp_8_5": "RCP 8.5"}
-SCENARIO_TO_IDX = {k: i for i, k in enumerate(SCENARIO_LABELS)}
-DEFAULT_SCENARIO = "rcp_4_5"
 
 YEARS = list(range(2000, 2101))     # model years (annual steps)
 
@@ -60,6 +59,22 @@ if GLACIERS_DF.empty:
     raise RuntimeError(f"No glaciers from {GLACIERS_CSV.name} found in {STORE_DIR}")
 ALL_RGIS = set(GLACIERS_DF.rgi_id)
 GLACIER_NAMES = {r: n.strip() for r, n in zip(GLACIERS_DF.rgi_id, GLACIERS_DF.glac_name.fillna("")) if n.strip()}
+
+
+def scenario_label(key):
+    """rcp_4_5 -> "RCP 4.5", ssp2_4_5 -> "SSP2-4.5"."""
+    head, *rest = key.split("_")
+    if head.startswith("ssp") and len(rest) == 2:
+        return f"SSP{head[3:]}-{rest[0]}.{rest[1]}"
+    return f"{head.upper()} {'.'.join(rest)}"
+
+
+# the scenarios as the store holds them (meta.json, the projection file's order): RCP 2.6/4.5/8.5 in the first
+# runs, SSP1-2.6/2-4.5/3-7.0/5-8.5 since the whole-Alps run; the middle-of-the-road one by default
+SCENARIOS = json.loads((STORE_DIR / GLACIERS_DF.rgi_id.iloc[0] / "meta.json").read_text())["scenarios"]
+SCENARIO_LABELS = {k: scenario_label(k) for k in SCENARIOS}
+SCENARIO_TO_IDX = {k: i for i, k in enumerate(SCENARIO_LABELS)}
+DEFAULT_SCENARIO = next((k for k in ("rcp_4_5", "ssp2_4_5") if k in SCENARIO_LABELS), SCENARIOS[len(SCENARIOS) // 2])
 
 # notable peaks near the glaciers, for the search and the labels; none if the file is missing
 try:
@@ -89,6 +104,30 @@ CITIES = [
 # region "NorthHigh": +2.05 °C).
 PREINDUSTRIAL_OFFSET = 2.08
 
+# Global warming per scenario (the scenario button): global surface temperature against 1850-1900, the IPCC's
+# assessed best estimates (AR6 WG1, Summary for Policymakers, doi:10.1017/9781009157896.001): observed 0.99 °C in
+# 2001-2020 and 1.09 °C in 2011-2020 (A.1.2; so about 0.89 °C in 2001-2010), and per SSP the 20-year means of
+# Table SPM.1 for 2021-2040, 2041-2060 and 2081-2100. Placed at the periods' middles and interpolated linearly
+# between them, the first and last segment carried on to 2000 and 2100.
+_GLOBAL_OBSERVED = [(2005.5, 0.89), (2015.5, 1.09)]
+_GLOBAL_AR6 = {"ssp1_2_6": (1.5, 1.7, 1.8), "ssp2_4_5": (1.5, 2.0, 2.7),
+               "ssp3_7_0": (1.5, 2.1, 3.6), "ssp5_8_5": (1.6, 2.4, 4.4)}
+
+
+def _global_series(key):
+    pts = _GLOBAL_OBSERVED + list(zip((2030.5, 2050.5, 2090.5), _GLOBAL_AR6[key]))
+    out = []
+    for y in YEARS:
+        k = 0 if y < pts[1][0] else len(pts) - 2 if y >= pts[-2][0] else next(i for i in range(len(pts) - 1) if pts[i][0] <= y < pts[i + 1][0])
+        (y0, a), (y1, b) = pts[k], pts[k + 1]
+        out.append(round(a + (b - a) * (y - y0) / (y1 - y0), 2))
+    return out
+
+
+# per scenario and year, in the store's order; None for scenarios without them (RCPs): the button then shows the
+# Alpine warming as before
+GLOBAL_WARMING = [_global_series(k) for k in SCENARIOS] if all(k in _GLOBAL_AR6 for k in SCENARIOS) else None
+
 # glacier shown on page load: the Great Aletsch Glacier
 DEFAULT_RGI = "RGI2000-v7.0-G-11-02596"
 if DEFAULT_RGI not in ALL_RGIS:
@@ -100,14 +139,14 @@ def url_params(search):
     return {k: v[0] for k, v in parse_qs((search or "").lstrip("?")).items() if v}
 
 
-# Styling lives in assets/style.css and assets3d/style3d.css. The theme is a data-theme attribute on <html>;
-# this inline script applies the saved theme before first paint so there is no flash.
+# Styling lives in assets/style.css and assets3d/style3d.css; light or dark as the visitor's system is set
+# (data-theme on <html>, set by the script below; the same as on the legal pages, legal.THEME_SCRIPT).
 INDEX_STRING = """<!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
 {%metas%}
+<script>(function(){var d=document.documentElement,m=window.matchMedia&&matchMedia('(prefers-color-scheme: light)'),s=function(){d.dataset.theme=m&&m.matches?'light':'dark'};s();if(m&&m.addEventListener)m.addEventListener('change',s)})();</script>
 <title>{%title%}</title>
-<script>try{var t=JSON.parse(localStorage.getItem("theme"));if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
 {%favicon%}
 <link rel="icon" type="image/png" sizes="512x512" href="/assets/icon-512.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
@@ -119,7 +158,9 @@ INDEX_STRING = """<!DOCTYPE html>
 </body>
 </html>"""
 
-LOGO_IGM = "logo_igm.svg"       # from github.com/instructed-glacier-model/igm (logo/), the model behind the runs
+# the logos in the bottom right corner, each cropped to what it draws (style3d.css gives them one height)
+LOGO_IGM = "logo_igm_tight.svg"  # from github.com/instructed-glacier-model/igm (logo/), its viewBox cropped to the drawing
 LOGO_FAU = "logo_fau.png"        # the letters only, cropped from Friedrich-Alexander-Universität_..._Logo_07.2022.svg.png
-LOGO_ERC = "LOGO_ERC-FLAG_EU-no text.png"
-LOGO_ERC_LIGHT = "LOGO_ERC-FLAG_EU-no text-light.png"     # transparent background, dark text
+LOGO_EU = "logo_eu.svg"          # the EU emblem, drawn to its official geometry (3:2, 12 stars on a circle of 1/3 height)
+LOGO_ERC = "logo_erc.png"        # the ERC emblem from LOGO_ERC-FLAG_EU-no text.png: black made transparent, without the
+                                 # line "European Research Council" below it (unreadable at this size)

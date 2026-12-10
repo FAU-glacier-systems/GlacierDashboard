@@ -31,6 +31,7 @@ app = Dash(
     __name__,
     assets_folder=str(config.CODE_DIR / "assets"),  # logos, favicon and base stylesheet
     title=PAGE_TITLE,
+    update_title=None,                             # no "Updating..." in the tab while the years play
     meta_tags=META_TAGS,
     index_string=config.INDEX_STRING,
     # MapLibre is served from here (assets3d/vendor), so visitors' browsers contact no third party. Its path
@@ -58,6 +59,14 @@ def interpolate_index(**kw):
 
 
 app.interpolate_index = interpolate_index
+
+
+@server.after_request
+def vary_language(resp):
+    """The page at / depends on the browser's language (layout.lang_of): no cache may hand it to another browser."""
+    if resp.mimetype == "text/html":
+        resp.headers.add("Vary", "Accept-Language")
+    return resp
 
 # Dash sets itself up on the first request and marks that done before it has finished: a request that arrives in
 # parallel (gunicorn runs threads) meanwhile finds no scripts or callbacks registered and fails. Set up now instead.

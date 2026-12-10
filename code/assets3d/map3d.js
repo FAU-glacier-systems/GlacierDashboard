@@ -35,8 +35,10 @@
       background: "#202020",
       hillshade: { "hillshade-exaggeration": 0.6, "hillshade-shadow-color": "#000", "hillshade-highlight-color": "#a8a8a8",
                    "hillshade-accent-color": "#1a1a1a" },
-      sky: { "sky-color": "#0b1320", "horizon-color": "#2a3444", "fog-color": "#151515", "sky-horizon-blend": 0.6,
-             "horizon-fog-blend": 0.6, "fog-ground-blend": 0.85, "atmosphere-blend": ATMOSPHERE },
+      // a daytime sky over the satellite image (it was night-blue for the former dark hillshade): blue above, a
+      // pale haze at the horizon; space around the globe stays black (stars layer, #map3d in style3d.css)
+      sky: { "sky-color": "#6f9fd0", "horizon-color": "#d9e6f0", "fog-color": "#c9d6e0", "sky-horizon-blend": 0.7,
+             "horizon-fog-blend": 0.5, "fog-ground-blend": 0.9, "atmosphere-blend": ATMOSPHERE },
     },
     light: {
       background: "#ececec",
@@ -44,6 +46,198 @@
                    "hillshade-accent-color": "#8a8a8a" },
       sky: { "sky-color": "#bcd6ec", "horizon-color": "#eef3f7", "fog-color": "#f4f4f4", "sky-horizon-blend": 0.6,
              "horizon-fog-blend": 0.6, "fog-ground-blend": 0.85, "atmosphere-blend": ATMOSPHERE },
+    },
+  };
+
+  // Space behind the globe: stars on a sphere fixed to the Earth, projected with the map's camera (centre, bearing,
+  // tilt, field of view), so the sky turns with the globe, and the atmosphere's glow around the globe, from the
+  // camera's real position (each pixel's ray: the closer it passes the Earth, the brighter; tilted, a blue haze
+  // over the horizon). A WebGL layer drawn last at the far depth: the globe, the terrain and the ice cover it, it
+  // shows only in empty space. Generated here (no image to load), the same on every visit (seeded). The stars
+  // fade out between zoom 6 and 8, where the globe fills the screen anyway; the glow with the globe (zoom 9-10).
+  const STARS_FADE = [6, 8];
+  const STARS_N = 16000, MILKY_N = 9000, CLOUDS_N = 420;   // all sky: about a tenth is in view on a wide screen
+
+  // per point: direction (x, y, z), brightness 0..1, kind (0 warm, 1 blue, 2 white star, 3 a cloud of the Milky Way)
+  function makeSky() {
+    let seed = 20261209;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+    // the Milky Way: a great circle about this pole (tilted against the equator, as in the real sky)
+    const pole = normalize([0.35, -0.55, 0.76]);
+    const a = normalize([pole[1], -pole[0], 0]);
+    const b = [pole[1] * a[2] - pole[2] * a[1], pole[2] * a[0] - pole[0] * a[2], pole[0] * a[1] - pole[1] * a[0]];
+    const onBand = (spread) => {
+      const t = 2 * Math.PI * rnd(), h = spread * gauss(), c = Math.cos(h), s = Math.sin(h);
+      return [0, 1, 2].map((i) => c * (Math.cos(t) * a[i] + Math.sin(t) * b[i]) + s * pole[i]);
+    };
+    const n = STARS_N + MILKY_N + CLOUDS_N, v = new Float32Array(5 * n);
+    for (let i = 0; i < n; i++) {
+      let d, m, k;
+      if (i < STARS_N) {                                 // uniform over the sphere; most faint, a few bright
+        const z = 2 * rnd() - 1, t = 2 * Math.PI * rnd(), r = Math.sqrt(1 - z * z);
+        d = [r * Math.cos(t), r * Math.sin(t), z]; m = rnd() ** 4;
+      } else if (i < STARS_N + MILKY_N) { d = onBand(0.12); m = 0.25 * rnd() ** 2; }
+      else { d = onBand(0.07); m = rnd(); }              // a cloud: m is its size
+      const tint = rnd();
+      k = i >= STARS_N + MILKY_N ? 3 : tint < 0.15 ? 0 : tint < 0.35 ? 1 : 2;
+      v.set([d[0], d[1], d[2], m, k], 5 * i);
+    }
+    return v;
+  }
+
+  const STARS_VS = `#version 300 es
+precision highp float;
+in vec3 a_dir; in vec2 a_mk;
+uniform vec3 u_R, u_U, u_F;
+uniform vec2 u_half, u_c;          // half the drawing buffer; the centre of the view (device pixels, from bottom left)
+uniform float u_f, u_dpr, u_diag, u_maxsize;
+out float v_a, v_kind; out vec3 v_col;
+void main() {
+  float zf = dot(a_dir, u_F);
+  if (zf < 0.15) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
+  vec2 s = u_f * vec2(dot(a_dir, u_R), dot(a_dir, u_U)) / zf;
+  gl_Position = vec4((s + u_c) / u_half - 1.0, 1.0, 1.0);   // the far depth: anything drawn covers it
+  float m = a_mk.x, k = a_mk.y;
+  v_kind = k;
+  if (k > 2.5) { gl_PointSize = min((0.06 + 0.1 * m) * u_diag * 2.0, u_maxsize); v_a = 0.05; v_col = vec3(0.59, 0.63, 0.76); }
+  else {
+    gl_PointSize = (1.5 + 9.0 * m) * u_dpr;
+    v_a = 0.3 + 0.7 * m;
+    v_col = k < 0.5 ? vec3(1.0, 0.84, 0.67) : k < 1.5 ? vec3(0.71, 0.8, 1.0) : vec3(0.92, 0.94, 1.0);
+  }
+}`;
+  const STARS_FS = `#version 300 es
+precision mediump float;
+in float v_a, v_kind; in vec3 v_col;
+uniform float u_op;
+out vec4 o;
+void main() {
+  float r = length(gl_PointCoord - 0.5) * 2.0;
+  if (r > 1.0) discard;
+  float g = (1.0 - r) * (1.0 - r);
+  float a = v_kind > 2.5 ? v_a * g : v_a * (smoothstep(0.35, 0.0, r) + 0.3 * g);   // a core and a faint glow
+  o = vec4(v_col * a, a) * u_op;                     // premultiplied, as MapLibre's canvas
+}`;
+  const GLOW_VS = `#version 300 es
+in vec2 a_xy;
+void main() { gl_Position = vec4(a_xy, 1.0, 1.0); }`;
+  // the ray through this pixel from the camera C (Earth radii, Earth-fixed); h: how far above the surface it
+  // passes at its closest (0 at the limb). A thin bright rim and a wide faint glow, light blue to deep blue.
+  const GLOW_FS = `#version 300 es
+precision highp float;
+uniform vec3 u_C, u_R, u_U, u_F;
+uniform vec2 u_c;
+uniform float u_f, u_op;
+out vec4 o;
+void main() {
+  vec3 d = normalize(u_F * u_f + u_R * (gl_FragCoord.x - u_c.x) + u_U * (gl_FragCoord.y - u_c.y));
+  float t = max(-dot(u_C, d), 0.0);
+  float h = max(length(u_C + t * d) - 1.0, 0.0);
+  float a = 0.55 * exp(-h / 0.016) + 0.22 * exp(-h / 0.08);
+  vec3 col = mix(vec3(0.14, 0.3, 0.8), vec3(0.66, 0.84, 1.0), exp(-h / 0.035));
+  a = min(a, 1.0) * u_op;
+  o = vec4(col * a, a);
+}`;
+
+  // MapLibre's camera (its transform): public as map.transform up to MapLibre 5, internal in 6 (vendored, fixed)
+  const camTransform = (map) => map.transform || (map._camera && map._camera.transform) || null;
+
+  const starsLayer = {
+    id: "stars", type: "custom", renderingMode: "3d",
+    onAdd(map, gl) {
+      const sh = (type, src) => {
+        const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      };
+      const p = gl.createProgram();
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, STARS_VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, STARS_FS));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      const u = (n) => gl.getUniformLocation(p, n);
+      const sky = makeSky();
+      this.n = sky.length / 5;
+      this.buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, sky, gl.STATIC_DRAW);
+      this.P = { p, a_dir: gl.getAttribLocation(p, "a_dir"), a_mk: gl.getAttribLocation(p, "a_mk"), R: u("u_R"), U: u("u_U"),
+                 F: u("u_F"), half: u("u_half"), c: u("u_c"), f: u("u_f"), dpr: u("u_dpr"), diag: u("u_diag"), maxsize: u("u_maxsize"),
+                 op: u("u_op") };
+      this.maxsize = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
+      const g = gl.createProgram();
+      gl.attachShader(g, sh(gl.VERTEX_SHADER, GLOW_VS)); gl.attachShader(g, sh(gl.FRAGMENT_SHADER, GLOW_FS));
+      gl.linkProgram(g);
+      if (!gl.getProgramParameter(g, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(g));
+      const ug = (n) => gl.getUniformLocation(g, n);
+      this.G = { p: g, a_xy: gl.getAttribLocation(g, "a_xy"), C: ug("u_C"), R: ug("u_R"), U: ug("u_U"), F: ug("u_F"),
+                 c: ug("u_c"), f: ug("u_f"), op: ug("u_op") };
+      this.quad = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    },
+    render(gl) {
+      const map = S.map, [fa, fb] = STARS_FADE, zoom = map.getZoom();
+      const op = Math.min(Math.max((fb - zoom) / (fb - fa), 0), 1);
+      // the glow needs the globe's camera (MapLibre's unit sphere: y to the north pole, z to longitude 0)
+      const globe = map.style && map.style.projection ? map.style.projection.transitionState : 0;
+      const tr = camTransform(map), cp = tr && tr.cameraPosition;
+      const gop = cp && cp.length === 3 && Math.hypot(cp[0], cp[1], cp[2]) > 1 ? globe : 0;
+      if (!op && !gop) return;
+      // the camera in Earth-fixed coordinates: looking at the centre from above, tilted towards the top of the screen
+      const ctr = map.getCenter(), D = Math.PI / 180;
+      const lam = ctr.lng * D, phi = ctr.lat * D, bea = map.getBearing() * D, pit = map.getPitch() * D;
+      const up0 = [Math.cos(phi) * Math.cos(lam), Math.cos(phi) * Math.sin(lam), Math.sin(phi)];
+      const east = [-Math.sin(lam), Math.cos(lam), 0];
+      const north = [-Math.sin(phi) * Math.cos(lam), -Math.sin(phi) * Math.sin(lam), Math.cos(phi)];
+      const u = [0, 1, 2].map((i) => north[i] * Math.cos(bea) + east[i] * Math.sin(bea));   // up on the screen
+      const R = [0, 1, 2].map((i) => east[i] * Math.cos(bea) - north[i] * Math.sin(bea));   // right on the screen
+      let F = [0, 1, 2].map((i) => -up0[i] * Math.cos(pit) + u[i] * Math.sin(pit));        // forward
+      let U = [0, 1, 2].map((i) => up0[i] * Math.sin(pit) + u[i] * Math.cos(pit));
+      const C = gop ? [cp[2], cp[0], cp[1]] : null;
+      if (C) {     // forward exactly at the centre as MapLibre places it, up square to it: the glow hugs the globe
+        F = normalize([0, 1, 2].map((i) => up0[i] - C[i]));
+        const k = U[0] * F[0] + U[1] * F[1] + U[2] * F[2];
+        U = normalize([0, 1, 2].map((i) => U[i] - k * F[i]));
+      }
+      const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, cv = map.getCanvas();
+      const dpr = W / (cv.clientWidth || W), pad = map.getPadding ? map.getPadding() : { top: 0, bottom: 0, left: 0, right: 0 };
+      const cx = (cv.clientWidth + pad.left - pad.right) / 2 * dpr, cy = H - (cv.clientHeight + pad.top - pad.bottom) / 2 * dpr;
+      const fov = map.getVerticalFieldOfView ? map.getVerticalFieldOfView() : 36.87;
+      const f = H / 2 / Math.tan(fov * D / 2);
+      if (gl.bindVertexArray) gl.bindVertexArray(null);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);   // only where nothing was drawn
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (gop) {
+        const G = this.G;
+        gl.useProgram(G.p);
+        gl.uniform3fv(G.C, C); gl.uniform3fv(G.R, R); gl.uniform3fv(G.U, U); gl.uniform3fv(G.F, F);
+        gl.uniform2f(G.c, cx, cy); gl.uniform1f(G.f, f); gl.uniform1f(G.op, gop);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+        gl.enableVertexAttribArray(G.a_xy);
+        gl.vertexAttribPointer(G.a_xy, 2, gl.FLOAT, false, 8, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(G.a_xy);
+      }
+      if (op) {
+        const P = this.P;
+        gl.useProgram(P.p);
+        gl.uniform3fv(P.R, R); gl.uniform3fv(P.U, U); gl.uniform3fv(P.F, F);
+        gl.uniform2f(P.half, W / 2, H / 2);
+        gl.uniform2f(P.c, cx, cy);
+        gl.uniform1f(P.f, f);
+        gl.uniform1f(P.dpr, dpr);
+        gl.uniform1f(P.diag, Math.hypot(W, H));
+        gl.uniform1f(P.maxsize, this.maxsize);
+        gl.uniform1f(P.op, op);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
+        gl.enableVertexAttribArray(P.a_dir); gl.enableVertexAttribArray(P.a_mk);
+        gl.vertexAttribPointer(P.a_dir, 3, gl.FLOAT, false, 20, 0);
+        gl.vertexAttribPointer(P.a_mk, 2, gl.FLOAT, false, 20, 12);
+        gl.drawArrays(gl.POINTS, 0, this.n);
+        gl.disableVertexAttribArray(P.a_dir); gl.disableVertexAttribArray(P.a_mk);
+      }
+      gl.depthMask(true);
     },
   };
 
@@ -68,9 +262,16 @@
   const VS = `
     uniform float u_zscale; uniform float u_lift; uniform float u_zbias;
     in vec2 a_pos; in vec4 a_zn; in vec2 a_ti;
-    out vec3 v_n; out float v_t; out float v_ice; out float v_side;
+    out vec3 v_n; out float v_t; out float v_ice; out float v_side; out vec2 v_xy; out float v_lake;
     void main() {
-      v_n = a_zn.yzw; v_t = a_ti.x; v_ice = a_ti.y;
+    #ifdef GROUND
+      // the ground: a_zn.w carries the smoothed lake outline instead of the normal's z (rebuilt, it points up)
+      v_n = vec3(a_zn.yz, sqrt(max(1.0 - dot(a_zn.yz, a_zn.yz), 0.0))); v_lake = a_zn.w;
+    #else
+      v_n = a_zn.yzw; v_lake = 0.0;
+    #endif
+      v_t = a_ti.x; v_ice = a_ti.y;
+      v_xy = a_pos / u_zscale;                                     // metres from the glacier's origin (GROUND_FS)
       float elev = a_zn.x + u_lift;                                // metres
     #ifdef GLOBE
       vec3 sphere = projectToSphere(a_pos);                        // origin in u_projection_tile_mercator_coords
@@ -99,7 +300,39 @@
       o = vec4(c * l * a, a);                         // premultiplied (render)
     }`;
 
-  function compile(gl, shaderData, vsSrc = VS, fsSrc = FS) {
+  // the satellite image without its glaciers, under the model's ice (setGroundRef). Same vertex shader (GROUND) with
+  // a_zn = (bedrock or lake surface, normal x, y, smoothed lake), a_ti = (smoothed reference ice, lake depth in m).
+  // Both outlines are cut here, per pixel, like the ice's: cut per vertex they ran in teeth along the triangles
+  // on diagonal edges (100 m cells on the Aletsch). The image shows the ice of about
+  // 2020; this covers it with rock, lit like the ice, with a little noise, and the lakes in bedrock hollows.
+  // Colours: rock from the deglaciated forefields in the coarse image (zoom 11, SAT_HI_MAXZOOM), 25th and 75th
+  // percentile; the noise no finer than its ~50 m pixels.
+  const GROUND_FS = `
+    precision highp float;
+    uniform vec3 u_light;
+    in vec3 v_n; in float v_t; in float v_ice; in float v_side; in vec2 v_xy; in float v_lake;
+    out vec4 o;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float noise(vec2 p) {
+      vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+    }
+    void main() {
+      float lake = smoothstep(0.42, 0.5, v_lake);
+      float a = max(smoothstep(0.01, 0.11, v_t), lake);
+      if (a <= 0.0 || v_side < 0.0) discard;
+      float n = 0.5 * noise(v_xy / 180.0) + 0.3 * noise(v_xy / 70.0) + 0.2 * noise(v_xy / 35.0);
+      // grey-brown rock as in the imagery around (Esri's coarse mosaic: green ~5% below red, blue ~19%; the tones in
+      // desnow match), shaded by the slope so ridges and gullies show
+      vec3 rock = mix(vec3(0.445, 0.42, 0.35), vec3(0.61, 0.58, 0.50), smoothstep(0.25, 0.75, n));
+      vec3 c = rock * (0.32 + 0.88 * max(dot(normalize(v_n), u_light), 0.0));
+      // water: milky turquoise at the shore, darker blue-green where deep
+      vec3 water = mix(vec3(0.40, 0.55, 0.55), vec3(0.11, 0.24, 0.30), smoothstep(1.0, 25.0, v_ice));
+      c = mix(c, water * (0.95 + 0.1 * n), lake);
+      o = vec4(c * a, a);                              // premultiplied
+    }`;
+
+  function compile(gl, shaderData, fs = FS, defines = "") {
     const sh = (type, src) => {
       const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
@@ -107,8 +340,8 @@
     };
     const p = gl.createProgram();
     // GLSL ES 3.00, the language of MapLibre's prelude (MapLibre 6 needs WebGL 2); #version must come first
-    const vs = `#version 300 es\nprecision highp float;\n${shaderData.vertexShaderPrelude}\n${shaderData.define}\n${vsSrc}`;
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es\n${fsSrc}`));
+    const vs = `#version 300 es\nprecision highp float;\n${shaderData.vertexShaderPrelude}\n${shaderData.define}\n${defines}${VS}`;
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es\n${fs}`));
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     return {
@@ -120,8 +353,6 @@
       u_fallback: gl.getUniformLocation(p, "u_projection_fallback_matrix"),
       u_lift: gl.getUniformLocation(p, "u_lift"), u_zbias: gl.getUniformLocation(p, "u_zbias"),
       u_lut: gl.getUniformLocation(p, "u_lut"), u_light: gl.getUniformLocation(p, "u_light"),
-      a_esa: gl.getAttribLocation(p, "a_esa"),                                  // the flow lines
-      u_colour: gl.getUniformLocation(p, "u_colour"), u_hw: gl.getUniformLocation(p, "u_hw"),
     };
   }
 
@@ -138,6 +369,7 @@
       S.gl = gl;
       if (!(window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext)) gl.getExtension("OES_element_index_uint");
       S.progs = {};                     // one program per projection variant ("mercator", "globe")
+      S.gprogs = {};                    // the same for the ground (GROUND_FS)
       S.lut = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, S.lut);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -162,36 +394,51 @@
       if (gl.bindVertexArray) gl.bindVertexArray(null);
       gl.enable(gl.BLEND);                         // the soft outline (MapLibre resets its state after this layer)
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      const m = new Float32Array(16);
+      const pass = (P, ground) => {
+        gl.useProgram(P.p);
+        gl.uniform3fv(P.u_light, LIGHT);
+        gl.uniform1f(P.u_lift, lift(S.map.getZoom()));
+        if (globe) {
+          gl.uniform1f(P.u_zbias, 1e-5 * blend);
+          gl.uniformMatrix4fv(P.u_matrix, false, M);                 // positions on the unit sphere
+          gl.uniform4fv(P.u_clip, pd.clippingPlane);
+          gl.uniform1f(P.u_transition, blend);
+        }
+        gl.enableVertexAttribArray(P.a_pos); gl.enableVertexAttribArray(P.a_zn); gl.enableVertexAttribArray(P.a_ti);
+        for (const G of S.visible) {
+          if (ground ? !G.groundReady : !G.ready) continue;
+          glacierMatrix(gl, P, G, globe, M, F, m);
+          gl.bindBuffer(gl.ARRAY_BUFFER, G.posBuf);
+          gl.vertexAttribPointer(P.a_pos, 2, gl.FLOAT, false, 8, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, ground ? G.groundBuf : G.dynBuf);
+          gl.vertexAttribPointer(P.a_zn, 4, gl.FLOAT, false, 24, 0);
+          gl.vertexAttribPointer(P.a_ti, 2, gl.FLOAT, false, 24, 16);
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, G.idxBuf);
+          gl.drawElements(gl.TRIANGLES, G.count, gl.UNSIGNED_INT, 0);
+        }
+        gl.disableVertexAttribArray(P.a_pos); gl.disableVertexAttribArray(P.a_zn); gl.disableVertexAttribArray(P.a_ti);
+      };
+      // over the satellite image: first the image's glaciers covered (ground), without depth so the ice always covers it
+      if (S.sat) {
+        const GP = S.gprogs[sd.variantName] || (S.gprogs[sd.variantName] = compile(gl, sd, GROUND_FS, "#define GROUND\n"));
+        // pulled towards the camera by its steepness on screen: the terrain's triangles are not the ground's, and on
+        // steep walls (100 m cells) the terrain came through it in spikes
+        gl.depthMask(false);
+        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-8, -16);
+        pass(GP, true);
+        gl.disable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, 0);
+        gl.depthMask(true);
+      }
       gl.useProgram(P.p);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, S.lut);
       gl.uniform1i(P.u_lut, 0);
-      gl.uniform3fv(P.u_light, LIGHT);
-      gl.uniform1f(P.u_lift, lift(S.map.getZoom()));
-      if (globe) {
-        gl.uniform1f(P.u_zbias, 1e-5 * blend);
-        gl.uniformMatrix4fv(P.u_matrix, false, M);                 // positions on the unit sphere
-        gl.uniform4fv(P.u_clip, pd.clippingPlane);
-        gl.uniform1f(P.u_transition, blend);
-      }
-      gl.enableVertexAttribArray(P.a_pos); gl.enableVertexAttribArray(P.a_zn); gl.enableVertexAttribArray(P.a_ti);
-      const m = new Float32Array(16);
-      for (const G of S.visible) {
-        if (!G.ready) continue;
-        glacierMatrix(gl, P, G, globe, M, F, m);
-        gl.bindBuffer(gl.ARRAY_BUFFER, G.posBuf);
-        gl.vertexAttribPointer(P.a_pos, 2, gl.FLOAT, false, 8, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, G.dynBuf);
-        gl.vertexAttribPointer(P.a_zn, 4, gl.FLOAT, false, 24, 0);
-        gl.vertexAttribPointer(P.a_ti, 2, gl.FLOAT, false, 24, 16);
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, G.idxBuf);
-        gl.drawElements(gl.TRIANGLES, G.count, gl.UNSIGNED_INT, 0);
-      }
-      gl.disableVertexAttribArray(P.a_pos); gl.disableVertexAttribArray(P.a_zn); gl.disableVertexAttribArray(P.a_ti);
+      pass(P, false);
     },
   };
 
-  // the projection of one glacier's positions (relative to its origin, Mercator) and elevations (metres)
+  // the matrix that places one glacier: its origin and metres for the height
   function glacierMatrix(gl, P, G, globe, M, F, m) {
     if (globe) {
       gl.uniform4f(P.u_tile, G.ox, G.oy, 1, 1);
@@ -211,654 +458,6 @@
     gl.uniform1f(P.u_zscale, G.zscale);
   }
 
-  // ---------------------------------------------------------------- flow lines (property "velocity")
-  // Lines drift over the ice with the model's surface velocity. Each traces where it has been: opaque at the front,
-  // more transparent the older the position, gone after FLOW_TRAIL_S seconds. The model gives the speed only, not
-  // the direction: they move down the ice surface's slope, smoothed over a few hundred metres (ice flows that way
-  // to a good approximation; computeFlow). A time-lapse with the same pace at every zoom: one second shows
-  // FLOW_YEARS_PER_S years of flow.
-  // A line is a narrow band lying on the ice: its edges are offset sideways on the ground and placed on the drawn
-  // surface, so it is projected like the ice itself (no screen-space construction).
-  const FLOW_VAR = "velsurf_mag";
-  const FLOW_YEARS_PER_S = 3, FLOW_MAX_SPEED = 200;   // years of flow per second; faster ice (m/year) capped
-  const FLOW_TRAIL_S = 12;                      // a line traces the last FLOW_TRAIL_S seconds of travel
-  const FLOW_HIST = 50, FLOW_STEP = FLOW_TRAIL_S / (FLOW_HIST - 1);   // past positions kept, seconds between them
-  const FLOW_PF = 6;                            // floats per particle: x, y (grid), age, lifetime, last point, points
-  const FLOW_COLOUR = [0, 0, 0], FLOW_ALPHA = 0.8;   // black; the alpha at the front
-  // line width: FLOW_WIDTH_M metres on the ground, so the lines grow when zooming in, within these CSS pixels
-  const FLOW_WIDTH_M = 30, FLOW_WIDTH_MIN = 2, FLOW_WIDTH_MAX = 6;
-  const FLOW_CAP = 8;                           // triangles in a line's round front
-  const CAP_COS = [], CAP_SIN = [];             // its directions, from one side round to the other
-  for (let j = 0; j <= FLOW_CAP; j++) { CAP_COS.push(Math.cos(Math.PI * (j / FLOW_CAP - 0.5))); CAP_SIN.push(Math.sin(Math.PI * (j / FLOW_CAP - 0.5))); }
-  const FLOW_MIN_ZOOM = 10;                     // fades in from here to +0.5
-  const reducedMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
-  // off when the system asks for less motion
-  const flowOn = () => !reducedMotion.matches;
-  const FLOW_CPU = new URLSearchParams(window.location.search).has("flowcpu");   // for testing: the JavaScript version
-  const FLOW_VS = `
-    uniform float u_zscale; uniform float u_lift; uniform float u_zbias;
-    in vec2 a_pos; in vec3 a_esa;                   // elevation (m), side (-1, 1), alpha
-    out float v_s; out float v_a; out float v_side;
-    void main() {
-      v_s = a_esa.y; v_a = a_esa.z;
-      float elev = a_esa.x + u_lift;
-    #ifdef GLOBE
-      vec3 sphere = projectToSphere(a_pos);
-      v_side = dot(sphere, u_projection_clipping_plane.xyz) + u_projection_clipping_plane.w;
-      gl_Position = interpolateProjection(a_pos, sphere, elev);
-      gl_Position.z -= u_zbias * gl_Position.w;
-    #else
-      v_side = 1.0;
-      gl_Position = u_projection_matrix * vec4(a_pos, elev * u_zscale, 1.0);
-    #endif
-    }`;
-  const FLOW_FS = `
-    precision mediump float;
-    uniform vec3 u_colour; uniform float u_hw;      // half the line width in device pixels
-    in float v_s; in float v_a; in float v_side;
-    out vec4 o;
-    void main() {
-      if (v_side < 0.0) discard;
-      float a = v_a * clamp((1.0 - abs(v_s)) * u_hw, 0.0, 1.0);   // soft edges, about a pixel
-      if (a <= 0.0) discard;
-      o = vec4(u_colour * a, a);                                 // premultiplied
-    }`;
-
-  // per cell: the downhill direction of the smoothed ice surface (grid columns, rows) and the speed (m/year)
-  function computeFlow(G, ice, prop, blur) {
-    const { n, dyn } = G, v = S.cfg.vars[FLOW_VAR];
-    // dyn holds the surface normal; its horizontal part points downhill (east, north)
-    let e = new Float32Array(n), no = new Float32Array(n);
-    for (let k = 0; k < n; k++) if (ice[k]) { e[k] = dyn[k * 6 + 1]; no[k] = dyn[k * 6 + 2]; }
-    e = blur(blur(e)); no = blur(blur(no));
-    const flow = new Float32Array(n * 3), cells = [];
-    for (let k = 0; k < n; k++) {
-      const spd = !ice[k] || prop[k] === 255 ? 0 : v.offset + prop[k] * v.scale, l = Math.hypot(e[k], no[k]);
-      if (spd <= 0 || l < 1e-4) continue;
-      flow[k * 3] = e[k] / l; flow[k * 3 + 1] = -no[k] / l; flow[k * 3 + 2] = spd;    // rows run southwards
-      cells.push(k);
-    }
-    G.flow = flow; G.flowCells = cells; G.flowVer = (G.flowVer || 0) + 1;
-  }
-
-  // the flow at a grid position (bilinear): [columns, rows, speed]
-  function flowAt(G, x, y, out) {
-    const { nx, ny, flow } = G;
-    const i = Math.min(Math.max(Math.floor(x), 0), nx - 2), j = Math.min(Math.max(Math.floor(y), 0), ny - 2);
-    const fx = Math.min(Math.max(x - i, 0), 1), fy = Math.min(Math.max(y - j, 0), 1);
-    const k0 = (j * nx + i) * 3, k1 = k0 + 3, k2 = k0 + nx * 3, k3 = k2 + 3;   // written out: called very often
-    const w0 = (1 - fx) * (1 - fy), w1 = fx * (1 - fy), w2 = (1 - fx) * fy, w3 = fx * fy;
-    out[0] = flow[k0] * w0 + flow[k1] * w1 + flow[k2] * w2 + flow[k3] * w3;
-    out[1] = flow[k0 + 1] * w0 + flow[k1 + 1] * w1 + flow[k2 + 1] * w2 + flow[k3 + 1] * w3;
-    out[2] = flow[k0 + 2] * w0 + flow[k1 + 2] * w1 + flow[k2 + 2] * w2 + flow[k3 + 2] * w3;
-    return out;
-  }
-
-  // the drawn surface at a grid position (bilinear over the cells with a surface)
-  function surfaceAt(G, x, y) {
-    const { nx, ny, dyn } = G;
-    const i = Math.min(Math.max(Math.floor(x), 0), nx - 2), j = Math.min(Math.max(Math.floor(y), 0), ny - 2);
-    const fx = Math.min(Math.max(x - i, 0), 1), fy = Math.min(Math.max(y - j, 0), 1);
-    const k0 = (j * nx + i) * 6, k1 = k0 + 6, k2 = k0 + nx * 6, k3 = k2 + 6;
-    const w0 = dyn[k0 + 5] > 0 ? (1 - fx) * (1 - fy) : 0, w1 = dyn[k1 + 5] > 0 ? fx * (1 - fy) : 0;
-    const w2 = dyn[k2 + 5] > 0 ? (1 - fx) * fy : 0, w3 = dyn[k3 + 5] > 0 ? fx * fy : 0;
-    const wsum = w0 + w1 + w2 + w3;
-    return wsum > 0 ? (dyn[k0] * w0 + dyn[k1] * w1 + dyn[k2] * w2 + dyn[k3] * w3) / wsum
-      : dyn[(Math.round(y) * nx + Math.round(x)) * 6];
-  }
-
-  // Mercator position (relative to the glacier's origin) of a grid position, as in makeRecord
-  function mercAt(G, x, y, out) {
-    const m = S.cfg.meshes[G.rgi], C = G.corners;
-    const u = Math.min(x * G.s, m.nx - 1) / (m.nx - 1), v = Math.min(y * G.s, m.ny - 1) / (m.ny - 1);
-    const a = (1 - u) * (1 - v), b = u * (1 - v), c = u * v, d = (1 - u) * v;
-    out[0] = a * C[0].x + b * C[1].x + c * C[2].x + d * C[3].x - G.ox;
-    out[1] = a * C[0].y + b * C[1].y + c * C[2].y + d * C[3].y - G.oy;
-    return out;
-  }
-
-  function spawn(G, P, p) {
-    const k = G.flowCells[Math.floor(Math.random() * G.flowCells.length)];
-    P[p] = k % G.nx + Math.random() - 0.5; P[p + 1] = Math.floor(k / G.nx) + Math.random() - 0.5;
-    P[p + 2] = 0; P[p + 3] = 14 + Math.random() * 6;        // age, lifetime (s): longer than a trail
-    P[p + 4] = -1e9; P[p + 5] = 0;                          // no past positions yet
-  }
-
-  // lines per glacier: about one per FLOW_SPACING x FLOW_SPACING screen pixels of ice (the same on 25 m and 100 m
-  // grids), at most FLOW_MAX per glacier and fewer in all on phones
-  const FLOW_SPACING = 42, FLOW_MAX = 1000;
-  function flowBudget(list, mpp) {
-    const cap = window.matchMedia && window.matchMedia("(pointer: coarse)").matches ? 500 : 1000;
-    const want = list.map((G) => Math.min(Math.ceil(G.flowCells.length * (G.h / (FLOW_SPACING * mpp)) ** 2), FLOW_MAX));
-    const sum = want.reduce((a, b) => a + b, 0), f = sum > cap ? cap / sum : 1;
-    return want.map((w) => Math.max(Math.round(w * f), 1));
-  }
-
-  // ---------------------------------------------------------------- flow lines on the GPU (WebGL 2)
-  // The same lines as above, computed by the graphics card: each glacier keeps its lines' state (grid position,
-  // age, lifetime) and their past positions in float textures, next to its flow field and drawn surface. Every
-  // frame one pass moves them (prerender, off screen), every FLOW_STEP seconds another records their positions,
-  // and the drawing shader builds each line's band and round front from these textures, so the CPU does no work
-  // per line. Without WebGL 2 and float render targets the JavaScript version above draws them.
-  const GPU_W = 64, GPU_H = Math.ceil(FLOW_MAX / GPU_W);   // state texture: one texel per line
-  const GPU_CELLS_W = 1024;                                 // ice cells to start from, row by row
-  const GPU_HEAD = `#version 300 es
-    precision highp float; precision highp int; precision highp sampler2D;`;
-  const GPU_FULL_VS = `${GPU_HEAD}
-    in vec2 a_quad;
-    void main() { gl_Position = vec4(a_quad, 0.0, 1.0); }`;
-  // grid-space helpers, shared: the flow (x, y: direction; z: speed m/year) and surface (w; < -1000: none)
-  const GPU_FIELD = `
-    uniform sampler2D u_field; uniform ivec2 u_n;
-    vec4 fieldAt(vec2 p, out float zOk) {
-      vec2 q = clamp(p, vec2(0.0), vec2(u_n - 1) - 0.001);
-      ivec2 i = ivec2(floor(q)); vec2 f = q - vec2(i);
-      ivec2 j = min(i + 1, u_n - 1);
-      vec4 a = texelFetch(u_field, i, 0), b = texelFetch(u_field, ivec2(j.x, i.y), 0);
-      vec4 c = texelFetch(u_field, ivec2(i.x, j.y), 0), d = texelFetch(u_field, j, 0);
-      vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
-      vec3 flow = a.xyz * w.x + b.xyz * w.y + c.xyz * w.z + d.xyz * w.w;
-      vec4 zw = vec4(a.w > -1000.0, b.w > -1000.0, c.w > -1000.0, d.w > -1000.0) * w;   // the cells with a surface
-      zOk = zw.x + zw.y + zw.z + zw.w;
-      float z = zOk > 0.0 ? (a.w * zw.x + b.w * zw.y + c.w * zw.z + d.w * zw.w) / zOk : 0.0;
-      return vec4(flow, z);
-    }`;
-  const GPU_STEP_FS = `${GPU_HEAD}
-    ${GPU_FIELD}
-    uniform sampler2D u_state; uniform sampler2D u_cells;
-    uniform float u_dt; uniform float u_now; uniform float u_cps; uniform float u_maxspeed; uniform int u_ncells;
-    uniform uint u_frame;
-    out vec4 o;
-    uint pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
-    float rnd(inout uint s) { s = pcg(s); return float(s) / 4294967296.0; }
-    void main() {
-      ivec2 ij = ivec2(gl_FragCoord.xy);
-      // x, y (grid), start and end (clock times: the trail is recorded by the clock, while a step moves at most
-      // a quarter second's way on a slow device)
-      vec4 s = texelFetch(u_state, ij, 0);
-      float zOk; vec4 f = fieldAt(s.xy, zOk);
-      s.xy += f.xy * min(f.z, u_maxspeed) * u_cps * u_dt;
-      bool off = s.x < 0.0 || s.y < 0.0 || s.x > float(u_n.x - 1) || s.y > float(u_n.y - 1);
-      if (off || u_now > s.w || f.z < 0.5) {                     // again elsewhere: a random ice cell
-        uint seed = uint(ij.x + ij.y * ${GPU_W}) * 9781u + u_frame * 6271u;
-        int k = min(int(rnd(seed) * float(u_ncells)), u_ncells - 1);
-        int cell = int(texelFetch(u_cells, ivec2(k % ${GPU_CELLS_W}, k / ${GPU_CELLS_W}), 0).r);
-        s = vec4(float(cell % u_n.x) + rnd(seed) - 0.5, float(cell / u_n.x) + rnd(seed) - 0.5, u_now, u_now + 14.0 + 6.0 * rnd(seed));
-      }
-      o = s;
-    }`;
-  // the current positions into one column of the trail texture (row = line), with the time
-  const GPU_HIST_FS = `${GPU_HEAD}
-    uniform sampler2D u_state; uniform float u_now;
-    out vec4 o;
-    void main() {
-      int i = int(gl_FragCoord.y);
-      o = vec4(texelFetch(u_state, ivec2(i % ${GPU_W}, i / ${GPU_W}), 0).xy, u_now, 1.0);
-    }`;
-  // the lines: no vertex data, everything from gl_VertexID (line, piece, corner) and the textures
-  const GPU_DRAW_VS = `
-    ${GPU_FIELD}
-    uniform sampler2D u_state; uniform sampler2D u_hist;
-    uniform float u_zscale; uniform float u_lift; uniform float u_zbias;
-    uniform float u_now; uniform float u_trail; uniform float u_alpha; uniform float u_hw;
-    uniform int u_lastCol; uniform int u_nHist;
-    uniform vec2 u_c0; uniform vec2 u_c1; uniform vec2 u_c2; uniform vec2 u_c3; uniform float u_stride; uniform vec2 u_m1;
-    out float v_s; out float v_a; out float v_side;
-    const int HIST = ${FLOW_HIST}, CAP = ${FLOW_CAP}, VPP = ${FLOW_HIST} * 6 + ${FLOW_CAP} * 3;
-    vec2 merc(vec2 g) {                                          // as mercAt
-      vec2 uv = min(g * u_stride, u_m1) / u_m1;
-      return (1.0 - uv.x) * (1.0 - uv.y) * u_c0 + uv.x * (1.0 - uv.y) * u_c1 + uv.x * uv.y * u_c2 + (1.0 - uv.x) * uv.y * u_c3;
-    }
-    // point k of line id: 0 = now, k = the k-th last recorded position; ok if recorded since the line started
-    vec3 point(int id, vec4 st, int k, out bool ok) {
-      if (k == 0) { ok = true; return vec3(st.xy, u_now); }
-      if (k > u_nHist) { ok = false; return vec3(0.0); }
-      int col = (u_lastCol - (k - 1) + 2 * HIST) % HIST;
-      vec4 h = texelFetch(u_hist, ivec2(col, id), 0);
-      ok = h.w > 0.0 && h.z >= st.z - 0.001 && u_now - h.z <= u_trail;
-      return h.xyz;
-    }
-    vec4 project(vec2 m, float z) {
-      float elev = z + u_lift;
-    #ifdef GLOBE
-      vec3 sphere = projectToSphere(m);
-      v_side = dot(sphere, u_projection_clipping_plane.xyz) + u_projection_clipping_plane.w;
-      vec4 c = interpolateProjection(m, sphere, elev);
-      c.z -= u_zbias * c.w;
-      return c;
-    #else
-      v_side = 1.0;
-      return u_projection_matrix * vec4(m, elev * u_zscale, 1.0);
-    #endif
-    }
-    void main() {
-      int id = gl_VertexID / VPP, r = gl_VertexID % VPP;
-      vec4 st = texelFetch(u_state, ivec2(id % ${GPU_W}, id / ${GPU_W}), 0);
-      float life = u_alpha * clamp((u_now - st.z) / 0.5, 0.0, 1.0) * clamp((st.w - u_now) / 1.0, 0.0, 1.0);
-      gl_Position = vec4(0.0, 0.0, 2.0, 1.0); v_s = 0.0; v_a = 0.0; v_side = 1.0;   // nothing (clipped)
-      bool ok0, ok1, okp, okn; float zOk;
-      if (r < HIST * 6) {                                        // a piece of the band between points seg, seg + 1
-        int seg = r / 6, j = r % 6;
-        bool atB = j == 2 || j == 3 || j == 5;
-        float side = (j == 0 || j == 2 || j == 3) ? -1.0 : 1.0;
-        vec3 pa = point(id, st, seg, ok0), pb = point(id, st, seg + 1, ok1);
-        if (!ok0 || !ok1) return;
-        int k = atB ? seg + 1 : seg;
-        vec3 p = atB ? pb : pa;
-        vec3 pp = k > 0 ? point(id, st, k - 1, okp) : p, pn = point(id, st, k + 1, okn);
-        if (!okn) pn = p;
-        vec2 m = merc(p.xy), d = merc(pp.xy) - merc(pn.xy);
-        d = dot(d, d) > 0.0 ? normalize(d) : vec2(1.0, 0.0);
-        // both edges at the height of the centre, which is on the ice
-        float z = fieldAt(p.xy, zOk).w;
-        gl_Position = project(m + side * u_hw * vec2(-d.y, d.x), z);
-        v_s = side; v_a = life * max(1.0 - (u_now - p.z) / u_trail, 0.0);
-      } else {                                                   // the round front: a fan of CAP triangles
-        int c = (r - HIST * 6) / 3, j = r % 3;
-        vec3 p1 = point(id, st, 1, ok1);
-        if (!ok1) return;
-        vec2 m0 = merc(st.xy), f = m0 - merc(p1.xy);
-        if (dot(f, f) <= 0.0) return;
-        f = normalize(f);
-        float z = fieldAt(st.xy, zOk).w;
-        vec2 m = m0;
-        if (j > 0) {
-          float t = 3.14159265 * (float(c + j - 1) / float(CAP) - 0.5);
-          m += u_hw * vec2(cos(t) * f.x - sin(t) * f.y, cos(t) * f.y + sin(t) * f.x);
-        }
-        gl_Position = project(m, z);
-        v_s = j > 0 ? 1.0 : 0.0; v_a = life;
-      }
-    }`;
-  const GPU_DRAW_FS = `${GPU_HEAD}
-    uniform vec3 u_colour; uniform float u_hwpx;
-    in float v_s; in float v_a; in float v_side;
-    out vec4 o;
-    void main() {
-      if (v_side < 0.0) discard;
-      float a = v_a * clamp((1.0 - abs(v_s)) * u_hwpx, 0.0, 1.0);
-      if (a <= 0.0) discard;
-      o = vec4(u_colour * a, a);
-    }`;
-
-  // WebGL 2 with float render targets: set up once; null if not available
-  function gpuInit(gl) {
-    if (S.gpu !== undefined) return S.gpu;
-    S.gpu = null;
-    try {
-      if (!(window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext)) return null;
-      if (!gl.getExtension("EXT_color_buffer_float")) return null;
-      const prog = (vs, fs) => {
-        const sh = (type, src) => {
-          const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-          if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-          return s;
-        };
-        const p = gl.createProgram();
-        gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
-        gl.bindAttribLocation(p, 0, "a_quad");
-        gl.linkProgram(p);
-        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-        return p;
-      };
-      const quad = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-      const vao = gl.createVertexArray();                 // the full-screen triangle for the passes
-      gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      gl.bindVertexArray(null);
-      S.gpu = { step: prog(GPU_FULL_VS, GPU_STEP_FS), hist: prog(GPU_FULL_VS, GPU_HIST_FS), vao,
-                empty: gl.createVertexArray(), draw: {}, fb: gl.createFramebuffer(), frame: 0 };
-    } catch (e) {
-      console.warn("flow lines: no GPU version", e);
-      S.gpu = null;
-    }
-    return S.gpu;
-  }
-
-  function floatTex(gl, w, h, format, data) {
-    const t = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const [ifmt, fmt] = format === 1 ? [gl.R32F, gl.RED] : [gl.RGBA32F, gl.RGBA];
-    gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, gl.FLOAT, data);
-    return t;
-  }
-
-  // a glacier's textures: flow field and surface (again after each new year), start cells, state, trail
-  function gpuGlacier(gl, G) {
-    let R = G.gpu;
-    if (!R) {
-      const st = new Float32Array(GPU_W * GPU_H * 4), P = new Float32Array(FLOW_PF);
-      const now = performance.now() / 1000;
-      for (let i = 0; i < GPU_W * GPU_H; i++) {          // as spawn(), at random ages: start, end (clock)
-        spawn(G, P, 0);
-        const start = now - Math.random() * P[3];
-        st[i * 4] = P[0]; st[i * 4 + 1] = P[1]; st[i * 4 + 2] = start; st[i * 4 + 3] = start + P[3];
-      }
-      const hist = new Float32Array(FLOW_HIST * GPU_W * GPU_H * 4);    // all empty (w = 0)
-      R = G.gpu = { state: [floatTex(gl, GPU_W, GPU_H, 4, st), floatTex(gl, GPU_W, GPU_H, 4, null)], cur: 0,
-                    hist: floatTex(gl, FLOW_HIST, GPU_W * GPU_H, 4, hist), lastCol: -1, nHist: 0, lastStep: -1e9,
-                    field: null, cells: null, ver: -1 };
-    }
-    if (R.ver !== G.flowVer) {
-      const { n, flow, dyn, flowCells } = G, fd = new Float32Array(n * 4);
-      for (let k = 0; k < n; k++) {
-        fd[k * 4] = flow[k * 3]; fd[k * 4 + 1] = flow[k * 3 + 1]; fd[k * 4 + 2] = flow[k * 3 + 2];
-        fd[k * 4 + 3] = dyn[k * 6 + 5] > 0 ? dyn[k * 6] : -1e4;
-      }
-      const ch = Math.ceil(flowCells.length / GPU_CELLS_W), cd = new Float32Array(GPU_CELLS_W * ch);
-      cd.set(flowCells);
-      if (R.field) gl.deleteTexture(R.field);
-      if (R.cells) gl.deleteTexture(R.cells);
-      R.field = floatTex(gl, G.nx, G.ny, 4, fd);
-      R.cells = floatTex(gl, GPU_CELLS_W, ch, 1, cd);
-      R.nCells = flowCells.length; R.ver = G.flowVer;
-    }
-    return R;
-  }
-
-  function gpuFree(G) {
-    const R = G.gpu, gl = S.gl;
-    if (!R || !gl) return;
-    for (const t of [...R.state, R.hist, R.field, R.cells]) if (t) gl.deleteTexture(t);
-    G.gpu = null;
-  }
-
-  // off screen, before the frame: move the lines (and record their positions every FLOW_STEP seconds)
-  function gpuStep(gl, F) {
-    const g = S.gpu;
-    g.frame = (g.frame + 1) >>> 0;
-    gl.bindVertexArray(g.vao);
-    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.CULL_FACE);
-    gl.disable(gl.SCISSOR_TEST); gl.colorMask(true, true, true, true);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, g.fb);
-    // uniform locations, looked up once per program
-    const loc = g.loc || (g.loc = new Map());
-    const u = (p, name) => {
-      const key = (p === g.step ? "s:" : "h:") + name;
-      if (!loc.has(key)) loc.set(key, gl.getUniformLocation(p, name));
-      return loc.get(key);
-    };
-    for (const G of F.list) {
-      const R = gpuGlacier(gl, G);
-      // move: state[cur] -> state[1 - cur]
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, R.state[1 - R.cur], 0);
-      gl.viewport(0, 0, GPU_W, GPU_H);
-      gl.useProgram(g.step);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, R.state[R.cur]); gl.uniform1i(u(g.step, "u_state"), 0);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, R.field); gl.uniform1i(u(g.step, "u_field"), 1);
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, R.cells); gl.uniform1i(u(g.step, "u_cells"), 2);
-      gl.uniform2i(u(g.step, "u_n"), G.nx, G.ny);
-      gl.uniform1f(u(g.step, "u_dt"), F.dt); gl.uniform1f(u(g.step, "u_now"), F.now);
-      gl.uniform1f(u(g.step, "u_cps"), FLOW_YEARS_PER_S / G.h);
-      gl.uniform1f(u(g.step, "u_maxspeed"), FLOW_MAX_SPEED);
-      gl.uniform1i(u(g.step, "u_ncells"), R.nCells);
-      gl.uniform1ui(u(g.step, "u_frame"), g.frame);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      R.cur = 1 - R.cur;
-      if (F.now - R.lastStep >= FLOW_STEP) {             // record: one column of the trail texture
-        R.lastCol = (R.lastCol + 1) % FLOW_HIST; R.nHist = Math.min(R.nHist + 1, FLOW_HIST); R.lastStep = F.now;
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, R.hist, 0);
-        gl.viewport(R.lastCol, 0, 1, GPU_W * GPU_H);
-        gl.useProgram(g.hist);
-        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, R.state[R.cur]); gl.uniform1i(u(g.hist, "u_state"), 0);
-        gl.uniform1f(u(g.hist, "u_now"), F.now);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-      }
-    }
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.bindVertexArray(null);
-  }
-
-  // in the frame: the lines of each glacier in one draw call
-  function gpuDraw(gl, args, F) {
-    const g = S.gpu, sd = args.shaderData, pd = args.defaultProjectionData, M = pd.mainMatrix, Fm = pd.fallbackMatrix;
-    let P = g.draw[sd.variantName];
-    if (!P) {
-      const vs = `#version 300 es\nprecision highp float; precision highp int; precision highp sampler2D;\n` +
-                 `${sd.vertexShaderPrelude}\n${sd.define}\n${GPU_DRAW_VS}`;
-      const sh = (type, src) => {
-        const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-        return s;
-      };
-      const p = gl.createProgram();
-      gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, GPU_DRAW_FS));
-      gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-      const names = ["u_projection_matrix", "u_projection_tile_mercator_coords", "u_projection_clipping_plane",
-        "u_projection_transition", "u_projection_fallback_matrix", "u_zscale", "u_lift", "u_zbias", "u_state", "u_hist",
-        "u_field", "u_n", "u_now", "u_trail", "u_alpha", "u_hw", "u_lastCol", "u_nHist", "u_c0", "u_c1", "u_c2", "u_c3",
-        "u_stride", "u_m1", "u_colour", "u_hwpx"];
-      P = g.draw[sd.variantName] = { p };
-      for (const nm of names) P[nm] = gl.getUniformLocation(p, nm);
-      // the names glacierMatrix uses
-      P.u_matrix = P.u_projection_matrix; P.u_tile = P.u_projection_tile_mercator_coords;
-      P.u_clip = P.u_projection_clipping_plane; P.u_transition = P.u_projection_transition;
-      P.u_fallback = P.u_projection_fallback_matrix;
-    }
-    const globe = sd.variantName === "globe";
-    const blend = globe ? S.map.style.projection.transitionState : 0;
-    gl.bindVertexArray(g.empty);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
-    gl.useProgram(P.p);
-    gl.uniform1f(P.u_lift, lift(F.zoom) * 1.5 + 3);
-    gl.uniform3fv(P.u_colour, FLOW_COLOUR);
-    gl.uniform1f(P.u_hwpx, F.widthPx * F.dpr / 2);
-    gl.uniform1f(P.u_now, F.now); gl.uniform1f(P.u_trail, FLOW_TRAIL_S);
-    gl.uniform1i(P.u_state, 0); gl.uniform1i(P.u_hist, 1); gl.uniform1i(P.u_field, 2);
-    if (globe) {
-      gl.uniform1f(P.u_zbias, 2e-5 * blend);
-      gl.uniformMatrix4fv(P.u_matrix, false, M);
-      gl.uniform4fv(P.u_clip, pd.clippingPlane);
-      gl.uniform1f(P.u_transition, blend);
-    }
-    const m = new Float32Array(16);
-    F.list.forEach((G, gi) => {
-      const R = G.gpu;
-      if (!R || R.ver !== G.flowVer) return;
-      glacierMatrix(gl, P, G, globe, M, Fm, m);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, R.state[R.cur]);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, R.hist);
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, R.field);
-      gl.uniform2i(P.u_n, G.nx, G.ny);
-      gl.uniform1f(P.u_alpha, FLOW_ALPHA * F.fade);
-      gl.uniform1f(P.u_hw, F.widthPx * F.mpp / 2 * G.zscale);
-      gl.uniform1i(P.u_lastCol, R.lastCol); gl.uniform1i(P.u_nHist, R.nHist);
-      const ms = S.cfg.meshes[G.rgi], C = G.corners;
-      gl.uniform2f(P.u_c0, C[0].x - G.ox, C[0].y - G.oy); gl.uniform2f(P.u_c1, C[1].x - G.ox, C[1].y - G.oy);
-      gl.uniform2f(P.u_c2, C[2].x - G.ox, C[2].y - G.oy); gl.uniform2f(P.u_c3, C[3].x - G.ox, C[3].y - G.oy);
-      gl.uniform1f(P.u_stride, G.s); gl.uniform2f(P.u_m1, ms.nx - 1, ms.ny - 1);
-      gl.drawArrays(gl.TRIANGLES, 0, F.budget[gi] * (FLOW_HIST * 6 + FLOW_CAP * 3));
-    });
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindVertexArray(null);
-    gl.depthMask(true);
-  }
-
-  S.flowStats = { reducedMotion: false, glaciers: 0, particles: 0 };   // window.Map3D.flowStats(), for the console
-  const flowLayer = {
-    id: "flow", type: "custom", renderingMode: "3d",
-    onAdd(map, gl) {
-      S.flowProgs = {}; S.flowBuf = gl.createBuffer(); S.flowIdx = gl.createBuffer();
-      S.flowData = new Float32Array(0); S.flowIdxData = new Uint32Array(0); S.flowT = 0;
-    },
-    // the GPU version moves the lines here, off screen (MapLibre resets its WebGL state afterwards)
-    prerender(gl) {
-      S.gpuF = null;
-      if (FLOW_CPU || !gpuInit(gl)) return;
-      const map = S.map, zoom = map.getZoom();
-      const fade = Math.min(Math.max((zoom - FLOW_MIN_ZOOM) / 0.5, 0), 1);
-      if (!S.state || S.state.variable !== FLOW_VAR || fade <= 0 || !flowOn()) { S.flowT = 0; return; }
-      const list = S.visible.filter((G) => G.ready && G.flow && G.flowCells.length && G.variable === FLOW_VAR);
-      if (!list.length) { S.flowT = 0; return; }
-      const now = performance.now() / 1000, dt = S.flowT ? Math.min(now - S.flowT, 0.25) : 0;
-      const mpp = 40075016 * Math.cos(map.getCenter().lat * Math.PI / 180) / 512 / 2 ** zoom;
-      const F = { list, now, dt, zoom, fade, mpp, budget: flowBudget(list, mpp).map((n) => Math.min(n, GPU_W * GPU_H)),
-                  widthPx: Math.min(Math.max(FLOW_WIDTH_M / mpp, FLOW_WIDTH_MIN), FLOW_WIDTH_MAX),
-                  dpr: map.getPixelRatio ? map.getPixelRatio() : window.devicePixelRatio || 1 };
-      try { gpuStep(gl, F); } catch (e) { console.warn("flow lines: GPU step failed", e); S.gpu = null; return; }
-      S.flowT = now; S.gpuF = F;
-    },
-    render(gl, args) {
-      if (S.gpuF) {                            // moved on the GPU in prerender: draw from there
-        const F = S.gpuF, stats = S.flowStats;
-        S.gpuF = null;
-        try { gpuDraw(gl, args, F); } catch (e) { console.warn("flow lines: GPU drawing failed", e); S.gpu = null; return; }
-        stats.reducedMotion = reducedMotion.matches; stats.on = true; stats.gpu = true;
-        stats.glaciers = F.list.length; stats.particles = F.budget.reduce((a, b) => a + b, 0);
-        S.map.triggerRepaint();
-        return;
-      }
-      S.flowStats.gpu = false;
-      const map = S.map, zoom = map.getZoom(), stats = S.flowStats;
-      stats.reducedMotion = reducedMotion.matches; stats.on = flowOn(); stats.glaciers = stats.particles = 0;
-      const fade = Math.min(Math.max((zoom - FLOW_MIN_ZOOM) / 0.5, 0), 1);
-      if (!S.state || S.state.variable !== FLOW_VAR || fade <= 0 || !flowOn()) { S.flowT = 0; return; }
-      const list = S.visible.filter((G) => G.ready && G.flow && G.flowCells.length && G.variable === FLOW_VAR);
-      if (!list.length) { S.flowT = 0; return; }
-      // at most a quarter second a frame: real speed also on slow devices, no jump after a pause
-      const now = performance.now() / 1000, dt = S.flowT ? Math.min(now - S.flowT, 0.25) : 0;
-      S.flowT = now;
-      // metres per CSS pixel at the centre of the view (MapLibre: 512 px tiles)
-      const mpp = 40075016 * Math.cos(map.getCenter().lat * Math.PI / 180) / 512 / 2 ** zoom;
-      const widthPx = Math.min(Math.max(FLOW_WIDTH_M / mpp, FLOW_WIDTH_MIN), FLOW_WIDTH_MAX);
-      const budget = flowBudget(list, mpp);
-      // per trail point two vertices (the edges) of 5 floats, per piece between two points 6 indices; the round
-      // front: FLOW_CAP + 2 vertices, FLOW_CAP triangles
-      const lines = budget.reduce((a, b) => a + b, 0), pts = lines * (FLOW_HIST + 1);
-      if (S.flowData.length < (pts * 2 + lines * (FLOW_CAP + 2)) * 5) {
-        S.flowData = new Float32Array((pts * 2 + lines * (FLOW_CAP + 2)) * 5);
-        S.flowIdxData = new Uint32Array((pts + lines * FLOW_CAP) * 6);
-      }
-      const D = S.flowData, I = S.flowIdxData, f = S.flowF || (S.flowF = new Float64Array(3)), xy = [0, 0];
-      // one line's points: x, y (Mercator, relative to the glacier), elevation, time; newest first
-      const L = S.flowL || (S.flowL = new Float64Array((FLOW_HIST + 1) * 4));
-      let q = 0, ii = 0;
-      const ranges = [];
-      list.forEach((G, gi) => {
-        const N = budget[gi], hw = widthPx * mpp / 2 * G.zscale;   // half the width in Mercator units
-        if (!G.parts) {                                    // a new glacier: all at random ages, no trails yet
-          G.parts = new Float32Array(FLOW_MAX * FLOW_PF); G.hist = new Float64Array(FLOW_MAX * FLOW_HIST * 4);
-          for (let p = 0; p < FLOW_MAX * FLOW_PF; p += FLOW_PF) {
-            spawn(G, G.parts, p); G.parts[p + 2] = Math.random() * G.parts[p + 3];
-          }
-          G.nParts = N;
-        }
-        for (let p = (G.nParts || 0) * FLOW_PF; p < N * FLOW_PF; p += FLOW_PF) spawn(G, G.parts, p);   // zooming in
-        G.nParts = N;
-        const P = G.parts, H = G.hist, first = ii;
-        for (let i = 0; i < N; i++) {
-          const p = i * FLOW_PF, h = i * FLOW_HIST * 4;
-          flowAt(G, P[p], P[p + 1], f);
-          const cps = Math.min(f[2], FLOW_MAX_SPEED) * FLOW_YEARS_PER_S / G.h;   // grid cells per second
-          P[p] += f[0] * cps * dt; P[p + 1] += f[1] * cps * dt; P[p + 2] += dt;
-          const out = P[p] < 0 || P[p + 1] < 0 || P[p] > G.nx - 1 || P[p + 1] > G.ny - 1;
-          if (out || P[p + 2] > P[p + 3] || f[2] < 0.5) { spawn(G, P, p); continue; }
-          // the front: its map position and height are the only ones worked out every frame
-          mercAt(G, P[p], P[p + 1], xy);
-          const hx = xy[0], hy = xy[1], hz = surfaceAt(G, P[p], P[p + 1]);
-          if (now - P[p + 4] >= FLOW_STEP) {               // a past position every FLOW_STEP seconds, kept as drawn
-            H.copyWithin(h + 4, h, h + (FLOW_HIST - 1) * 4);
-            H[h] = hx; H[h + 1] = hy; H[h + 2] = hz; H[h + 3] = now;
-            P[p + 4] = now; P[p + 5] = Math.min(P[p + 5] + 1, FLOW_HIST);
-          }
-          // the line: the current position, then the past ones until FLOW_TRAIL_S seconds back
-          L[0] = hx; L[1] = hy; L[2] = hz; L[3] = now;
-          let n = 1;
-          for (let k = 0; k < P[p + 5]; k++) {
-            const o = h + k * 4, l = (n - 1) * 4;
-            if (H[o] === L[l] && H[o + 1] === L[l + 1]) continue;   // the front itself, just recorded
-            L[n * 4] = H[o]; L[n * 4 + 1] = H[o + 1]; L[n * 4 + 2] = H[o + 2]; L[n * 4 + 3] = H[o + 3]; n++;
-            if (now - H[o + 3] >= FLOW_TRAIL_S) break;
-          }
-          if (n < 2) continue;
-          // fades in, and out before it starts again elsewhere
-          const age = P[p + 2], al = FLOW_ALPHA * fade * Math.min(age / 0.5, 1) * Math.min((P[p + 3] - age) / 1, 1);
-          const v0 = q / 5;
-          for (let k = 0; k < n; k++) {
-            // sideways: across the direction from the previous to the next point (Mercator is conformal, so this
-            // is square to the line on the ground)
-            const a = Math.max(k - 1, 0) * 4, b = Math.min(k + 1, n - 1) * 4, c = k * 4;
-            let dx = L[a] - L[b], dy = L[a + 1] - L[b + 1];
-            const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
-            const ak = al * Math.max(1 - (now - L[c + 3]) / FLOW_TRAIL_S, 0);   // older: more transparent
-            // both edges at the height of the centre, which is on the ice (an edge just off it has no surface)
-            const ox = dy * hw, oy = dx * hw;
-            D[q++] = L[c] + ox; D[q++] = L[c + 1] - oy; D[q++] = L[c + 2]; D[q++] = -1; D[q++] = ak;
-            D[q++] = L[c] - ox; D[q++] = L[c + 1] + oy; D[q++] = L[c + 2]; D[q++] = 1; D[q++] = ak;
-          }
-          for (let k = 0; k < n - 1; k++) {
-            const v = v0 + k * 2;
-            I[ii++] = v; I[ii++] = v + 1; I[ii++] = v + 2; I[ii++] = v + 2; I[ii++] = v + 1; I[ii++] = v + 3;
-          }
-          // the round front: a half disc ahead of the first point, from one edge round to the other
-          {
-            let fx = L[0] - L[4], fy = L[1] - L[5];
-            const fl = Math.hypot(fx, fy) || 1; fx /= fl; fy /= fl;
-            const c = q / 5;
-            D[q++] = hx; D[q++] = hy; D[q++] = hz; D[q++] = 0; D[q++] = al;     // the centre
-            for (let j = 0; j <= FLOW_CAP; j++) {
-              const cs = CAP_COS[j], sn = CAP_SIN[j];
-              D[q++] = hx + hw * (cs * fx - sn * fy); D[q++] = hy + hw * (cs * fy + sn * fx); D[q++] = hz;
-              D[q++] = 1; D[q++] = al;
-            }
-            for (let j = 0; j < FLOW_CAP; j++) { I[ii++] = c; I[ii++] = c + 1 + j; I[ii++] = c + 2 + j; }
-          }
-        }
-        ranges.push([G, first, ii - first]);
-        stats.particles += N;
-      });
-      stats.glaciers = list.length;
-      if (!ii) { map.triggerRepaint(); return; }
-
-      const sd = args.shaderData, pd = args.defaultProjectionData, M = pd.mainMatrix, F = pd.fallbackMatrix;
-      const P = S.flowProgs[sd.variantName] || (S.flowProgs[sd.variantName] = compile(gl, sd, FLOW_VS, FLOW_FS));
-      const globe = sd.variantName === "globe";
-      const blend = globe ? S.map.style.projection.transitionState : 0;
-      const dpr = map.getPixelRatio ? map.getPixelRatio() : window.devicePixelRatio || 1;
-      if (gl.bindVertexArray) gl.bindVertexArray(null);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.depthMask(false);
-      gl.useProgram(P.p);
-      // a little above the ice (its lift and a few metres more), so the surface does not cover them
-      gl.uniform1f(P.u_lift, lift(zoom) * 1.5 + 3);
-      gl.uniform3fv(P.u_colour, FLOW_COLOUR);
-      gl.uniform1f(P.u_hw, widthPx * dpr / 2);
-      if (globe) {
-        gl.uniform1f(P.u_zbias, 2e-5 * blend);
-        gl.uniformMatrix4fv(P.u_matrix, false, M);
-        gl.uniform4fv(P.u_clip, pd.clippingPlane);
-        gl.uniform1f(P.u_transition, blend);
-      }
-      gl.bindBuffer(gl.ARRAY_BUFFER, S.flowBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, D.subarray(0, q), gl.STREAM_DRAW);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, S.flowIdx);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, I.subarray(0, ii), gl.STREAM_DRAW);
-      gl.enableVertexAttribArray(P.a_pos); gl.enableVertexAttribArray(P.a_esa);
-      gl.vertexAttribPointer(P.a_pos, 2, gl.FLOAT, false, 20, 0);
-      gl.vertexAttribPointer(P.a_esa, 3, gl.FLOAT, false, 20, 8);
-      const m = new Float32Array(16);
-      for (const [G, first, count] of ranges) {
-        if (!count) continue;
-        glacierMatrix(gl, P, G, globe, M, F, m);
-        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4);
-      }
-      gl.disableVertexAttribArray(P.a_pos); gl.disableVertexAttribArray(P.a_esa);
-      gl.depthMask(true);
-      map.triggerRepaint();                    // the next step of the animation
-    },
-  };
   // ---------------------------------------------------------------- per-glacier GPU records
   function makeRecord(rgi, s, bed) {
     const gl = S.gl, m = S.cfg.meshes[rgi], [nx, ny] = dims(m, s), n = nx * ny;
@@ -885,7 +484,7 @@
       rgi, s, nx, ny, n, ox, oy, bed, ready: false, corners: C,
       zscale: C[0].meterInMercatorCoordinateUnits(), h: m.dx * s,
       dyn: new Float32Array(n * 6), count: idx.length,
-      posBuf: gl.createBuffer(), idxBuf: gl.createBuffer(), dynBuf: gl.createBuffer(),
+      posBuf: gl.createBuffer(), idxBuf: gl.createBuffer(), dynBuf: gl.createBuffer(), groundBuf: gl.createBuffer(),
     };
     gl.bindBuffer(gl.ARRAY_BUFFER, G.posBuf); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, G.idxBuf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
@@ -894,8 +493,29 @@
 
   function freeRecord(G) {
     const gl = S.gl;
-    gpuFree(G);
-    gl.deleteBuffer(G.posBuf); gl.deleteBuffer(G.idxBuf); gl.deleteBuffer(G.dynBuf);
+    gl.deleteBuffer(G.posBuf); gl.deleteBuffer(G.idxBuf); gl.deleteBuffer(G.dynBuf); gl.deleteBuffer(G.groundBuf);
+  }
+
+  // a grid smoothed over 5x5 cells (1-4-6-4-1 weights, along rows, then columns); the clamping to the grid's border
+  // only for the two cells at each end, the rest without (applyFrame runs it three times per glacier and year)
+  function blurGrid(src, nx, ny) {
+    const blur1 = (src, step, len, count, stride) => {
+      const out = new Float32Array(nx * ny), last = len - 1;
+      for (let a = 0; a < count; a++) {
+        const o = a * stride;
+        for (let b = 0; b < len; b++) {
+          const k = o + b * step;
+          if (b >= 2 && b <= last - 2) {
+            out[k] = (src[k - 2 * step] + 4 * src[k - step] + 6 * src[k] + 4 * src[k + step] + src[k + 2 * step]) * 0.0625;
+          } else {
+            const at = (c) => o + Math.min(Math.max(c, 0), last) * step;
+            out[k] = (src[at(b - 2)] + 4 * src[at(b - 1)] + 6 * src[k] + 4 * src[at(b + 1)] + src[at(b + 2)]) * 0.0625;
+          }
+        }
+      }
+      return out;
+    };
+    return blur1(blur1(src, 1, nx, ny, nx), nx, ny, nx, 1);
   }
 
   // surface, normal, colour value and ice edge per vertex for one year
@@ -906,25 +526,16 @@
       const ok = Number.isFinite(bed[k]);
       t[k] = ok ? thk[k] * 0.1 : 0; ice[k] = thk[k] >= 5 && ok ? 1 : 0;
     }
-    // the ice and its thickness smoothed over 5x5 cells (1-4-6-4-1 weights, along rows, then columns)
-    const blur1 = (src, step, len, count, stride) => {
-      const out = new Float32Array(G.n), at = (b) => Math.min(Math.max(b, 0), len - 1) * step;
-      for (let a = 0; a < count; a++) {
-        const o = a * stride;
-        for (let b = 0; b < len; b++) {
-          out[o + b * step] = (src[o + at(b - 2)] + 4 * src[o + at(b - 1)] + 6 * src[o + b * step] + 4 * src[o + at(b + 1)]
-                               + src[o + at(b + 2)]) / 16;
-        }
-      }
-      return out;
-    };
-    const blur = (src) => blur1(blur1(src, 1, nx, ny, nx), nx, ny, nx, 1);
+    // the ice and its thickness smoothed over 5x5 cells (blurGrid)
+    const blur = (src) => blurGrid(src, nx, ny);
     // smooth: the shader cuts it at about 0.4, so the outline runs smoothly across the cells instead of along
     // their steps. The surface: the model's inside; towards the margin the lower of
     // - the ice thinning out to the bedrock (smoothed thickness, down to 0 at the outline): on gentle ground, and
     // - the ice surface around, carried on level (ext): against a steep wall the ice ends where that level meets
     //   the rock, along a smooth line, instead of climbing the wall with the bedrock in teeth, one per cell
-    const smooth = blur(ice), tb = blur(t), num = blur(ice.map((x, k) => x ? bed[k] + t[k] : 0));
+    const top0 = new Float32Array(G.n);
+    for (let k = 0; k < G.n; k++) if (ice[k]) top0[k] = bed[k] + t[k];
+    const smooth = blur(ice), tb = blur(t), num = blur(top0);
     for (let k = 0; k < G.n; k++) {
       const w = smooth[k], top = bed[k] + t[k];
       const margin = Math.min(num[k] / (w || 1), bed[k] + (w * t[k] + (1 - w) * tb[k]) * Math.min(1, w / 0.8));
@@ -932,9 +543,29 @@
       z[k] = w > 0 ? margin + (top - margin) * f * f * (3 - 2 * f) : top;
     }
     const vals = new Float32Array(G.n);
+    let gaps = 0;
     for (let k = 0; k < G.n; k++) {
       vals[k] = variable === "thk" ? (thk[k] * 0.1 - v.lo) / span
         : prop[k] === 255 ? -1 : (v.offset + prop[k] * v.scale - v.lo) / span;
+      // the model sets the SMB to -10 m/year wherever there is no ice (keeps ice from growing there): no value,
+      // else the edge blends that into a red rim, also around the accumulation area
+      if (variable === "smb" && !ice[k]) vals[k] = -1;
+      if (vals[k] < -0.5) gaps++;
+    }
+    // cells without a value near the ice: the mean of their valued neighbours, three cells deep, so the soft edge
+    // (it fades out over the cells around the ice) carries the ice's colour instead of blending into "no value"
+    for (let pass = 0; pass < 3 && gaps; pass++) {
+      const prev = vals.slice();
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const k = j * nx + i;
+        if (prev[k] >= -0.5) continue;
+        let sum = 0, cnt = 0;
+        if (i > 0 && prev[k - 1] >= -0.5) { sum += prev[k - 1]; cnt++; }
+        if (i < nx - 1 && prev[k + 1] >= -0.5) { sum += prev[k + 1]; cnt++; }
+        if (j > 0 && prev[k - nx] >= -0.5) { sum += prev[k - nx]; cnt++; }
+        if (j < ny - 1 && prev[k + nx] >= -0.5) { sum += prev[k + nx]; cnt++; }
+        if (cnt) vals[k] = sum / cnt;
+      }
     }
     for (let j = 0; j < ny; j++) {
       const jn = Math.max(j - 1, 0), js = Math.min(j + 1, ny - 1);
@@ -944,30 +575,153 @@
         // where the ice ends: the smoothed ice, but at least 0.45 on ice, so narrow tongues and small patches
         // keep a (rounded) piece instead of vanishing in the smoothing
         const edge = Math.max(smooth[k], 0.45 * ice[k]);
-        let val = vals[k];
-        if (val < -0.5) {                // no value (just off the ice): the neighbours' colour, so the edge is not grey
-          let sum = 0, cnt = 0;
-          for (const q of [j * nx + iw, j * nx + ie, jn * nx + i, js * nx + i]) if (vals[q] >= -0.5) { sum += vals[q]; cnt++; }
-          if (cnt) val = sum / cnt;
-        }
+        const val = vals[k];
         let dzdx = (z[j * nx + ie] - z[j * nx + iw]) / ((ie - iw) * h);
         let dzdn = (z[jn * nx + i] - z[js * nx + i]) / ((js - jn) * h);
         if (!Number.isFinite(dzdx)) dzdx = 0;
         if (!Number.isFinite(dzdn)) dzdn = 0;
-        const nz = 1 / Math.hypot(dzdx, dzdn, 1), o = k * 6;
+        const nz = 1 / Math.sqrt(dzdx * dzdx + dzdn * dzdn + 1), o = k * 6;   // not Math.hypot: several times slower
         dyn[o] = ok ? z[k] : 0;
         dyn[o + 1] = -dzdx * nz; dyn[o + 2] = -dzdn * nz; dyn[o + 3] = nz;
         dyn[o + 4] = val;
         dyn[o + 5] = ok ? edge : 0;
       }
     }
-    if (variable === FLOW_VAR && prop) computeFlow(G, ice, prop, blur);
-    else { G.flow = null; G.flowCells = null; G.parts = null; }
     G.thk = thk; G.prop = prop; G.variable = variable;   // kept for the value under the cursor
+    G.hasIce = thk.some((v) => v > 0);                      // a glacier gone in this year gets no label (iceUnder)
     const gl = S.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, G.dynBuf);
     gl.bufferData(gl.ARRAY_BUFFER, dyn, gl.DYNAMIC_DRAW);
     G.ready = true;
+  }
+
+  // ---------------------------------------------------------------- the satellite image without its glaciers
+  // The satellite image shows the ice of about GROUND_REF_YEAR. Where the model had ice then (smoothed and widened by
+  // a few cells, as the model's outline and the photo's never match exactly) the image is covered once, the same for
+  // every year: rock on the bedrock, and lakes where the bedrock has a hollow (an overdeepening, filled up to its
+  // spill point). The model's ice of the year shown is drawn on top. Only with the satellite image; light and dark
+  // show the bedrock's hillshade anyway.
+  const GROUND_REF_YEAR = 2020;
+  const LAKE_MIN_DEPTH = 2, LAKE_MIN_CELLS = 4;   // m; smaller hollows are noise in the bedrock
+
+  // once per glacier record: the reference ice and the lakes
+  function setGroundRef(G, thk) {
+    const { nx, ny, n, bed } = G, ref = new Float32Array(n);
+    for (let k = 0; k < n; k++) ref[k] = thk[k] >= 5 && Number.isFinite(bed[k]) ? 1 : 0;    // >= 0.5 m (dm), as the ice (applyFrame)
+    const refS = blurGrid(blurGrid(blurGrid(ref, nx, ny), nx, ny), nx, ny);   // about 3 cells wider
+    // fill the hollows: priority flood from the grid's border and from cells without bedrock (outlets)
+    const fill = new Float32Array(n).fill(Infinity), heap = [], done = new Uint8Array(n);
+    const push = (z, k) => {
+      heap.push([z, k]); let i = heap.length - 1;
+      while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; }
+    };
+    const pop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        heap[0] = last; let i = 0;
+        for (;;) {
+          const l = 2 * i + 1, r = l + 1; let m = i;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m;
+        }
+      }
+      return top;
+    };
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i;
+      if (!Number.isFinite(bed[k])) { done[k] = 1; continue; }
+      if (i === 0 || j === 0 || i === nx - 1 || j === ny - 1 || [k - 1, k + 1, k - nx, k + nx].some((q) => !Number.isFinite(bed[q]))) {
+        fill[k] = bed[k]; done[k] = 1; push(bed[k], k);
+      }
+    }
+    while (heap.length) {
+      const [z, k] = pop(), i = k % nx, j = (k - i) / nx;
+      for (const [di, dj] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        const a = i + di, b = j + dj;
+        if (a < 0 || b < 0 || a >= nx || b >= ny) continue;
+        const q = b * nx + a;
+        if (done[q]) continue;
+        done[q] = 1; fill[q] = Math.max(bed[q], z); push(fill[q], q);
+      }
+    }
+    // lakes: connected hollows deeper than LAKE_MIN_DEPTH somewhere, at least LAKE_MIN_CELLS cells, mostly under the
+    // reference ice (others are in the image already, or are not glacier lakes)
+    const depth = new Float32Array(n), seen = new Uint8Array(n);
+    for (let k = 0; k < n; k++) {
+      if (seen[k] || !(fill[k] - bed[k] > 0.1)) continue;
+      const comp = [k]; seen[k] = 1;
+      for (let c = 0; c < comp.length; c++) {
+        const q = comp[c], i = q % nx;
+        for (const r of [i > 0 ? q - 1 : -1, i < nx - 1 ? q + 1 : -1, q - nx, q + nx]) {
+          if (r < 0 || r >= n || seen[r] || !(fill[r] - bed[r] > 0.1)) continue;
+          seen[r] = 1; comp.push(r);
+        }
+      }
+      let deep = 0, under = 0;
+      for (const q of comp) { deep = Math.max(deep, fill[q] - bed[q]); under += refS[q] > 0.5 ? 1 : 0; }
+      if (deep >= LAKE_MIN_DEPTH && comp.length >= LAKE_MIN_CELLS && under >= 0.5 * comp.length)
+        for (const q of comp) depth[q] = fill[q] - bed[q];
+    }
+    G.ground = true;
+    buildGround(G, refS, depth);
+  }
+
+  // the vertex data, once: rock where the reference ice was, water at the lakes' surface; the model's ice of the year
+  // shown is drawn on top (opaque over the image)
+  function buildGround(G, refS, depth) {
+    const { nx, ny, n, bed, h } = G;
+    const z = new Float32Array(n), inLake = new Float32Array(n);
+    for (let k = 0; k < n; k++) {
+      if (!Number.isFinite(bed[k])) continue;
+      z[k] = bed[k] + depth[k];
+      inLake[k] = depth[k] > 0 ? 1 : 0;
+    }
+    const lakeS = blurGrid(inLake, nx, ny);       // cut at about 0.45 in GROUND_FS: a smooth shore
+    const out = new Float32Array(n * 6);
+    for (let j = 0; j < ny; j++) {
+      const jn = Math.max(j - 1, 0), js = Math.min(j + 1, ny - 1);
+      for (let i = 0; i < nx; i++) {
+        const k = j * nx + i, iw = Math.max(i - 1, 0), ie = Math.min(i + 1, nx - 1);
+        let dzdx = (z[j * nx + ie] - z[j * nx + iw]) / ((ie - iw) * h);
+        let dzdn = (z[jn * nx + i] - z[js * nx + i]) / ((js - jn) * h);
+        if (!Number.isFinite(bed[j * nx + ie]) || !Number.isFinite(bed[j * nx + iw])) dzdx = 0;
+        if (!Number.isFinite(bed[jn * nx + i]) || !Number.isFinite(bed[js * nx + i])) dzdn = 0;
+        const nz = 1 / Math.sqrt(dzdx * dzdx + dzdn * dzdn + 1), o = k * 6, ok = Number.isFinite(bed[k]);
+        out[o] = z[k]; out[o + 1] = -dzdx * nz; out[o + 2] = -dzdn * nz; out[o + 3] = ok ? lakeS[k] : 0;
+        out[o + 4] = ok ? refS[k] : 0; out[o + 5] = depth[k];
+      }
+    }
+    const gl = S.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, G.groundBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, out, gl.STATIC_DRAW);
+    G.groundReady = true;
+  }
+
+  // the data's version in every ice request (cfg.data_version, store.py): after new model data the URLs differ,
+  // so nothing comes from nginx's or the browser's cache of the old data (the ids are places in the glacier list)
+  const dataArg = () => (S.cfg && S.cfg.data_version ? `&dv=${S.cfg.data_version}` : "");
+  const refUrl = (items) => `${origin()}/api3d/frames?scenario=${S.state.scenario}&var=thk&year=${
+    Math.min(Math.max(GROUND_REF_YEAR, S.cfg.years[0]), S.cfg.years[1])}&ids=${idList(items)}${dataArg()}`;
+  // the reference ice for the records that lack it (satellite image on), one request at a time
+  function syncGround(ids) {
+    if (!S.sat || S.groundReq) return;
+    const items = [];
+    for (const r of ids) for (const G of [S.glaciers.get(r), S.pending.get(r)]) if (G && !G.ground) items.push([r, G.s, G]);
+    if (!items.length) return;
+    const url = S.groundReq = refUrl(items), gl = S.gl;
+    let ok = false;
+    fetchBuf(url).then((buf) => {
+      if (S.gl !== gl) return;
+      let off = 0;
+      for (const [r, s, G] of items) {
+        const [nx, ny] = dims(S.cfg.meshes[r], s), n = nx * ny;
+        const thk = new Uint16Array(buf, off, n); off += n * 2;
+        if (S.glaciers.get(r) === G || S.pending.get(r) === G) setGroundRef(G, thk);
+      }
+      ok = true;
+      S.map.triggerRepaint();
+    }).catch(() => {}).finally(() => { S.groundReq = null; retryLater(ok); });
   }
 
   // ---------------------------------------------------------------- data loading
@@ -978,7 +732,7 @@
 
   const idList = (items) => items.map(([r, s]) => `${S.cfg.meshes[r].k}:${s}`).join(",");
   function framesUrl(items, st, year) {
-    return `${origin()}/api3d/frames?scenario=${st.scenario}&var=${st.variable}&year=${year}&ids=${idList(items)}`;
+    return `${origin()}/api3d/frames?scenario=${st.scenario}&var=${st.variable}&year=${year}&ids=${idList(items)}${dataArg()}`;
   }
 
   function wantedGlaciers() {
@@ -1013,16 +767,32 @@
       S.bedReq.add(bedKey);
       const gl = S.gl;
       let ok = false;
-      fetchBuf(`${origin()}/api3d/beds?ids=${bedKey}`).then((buf) => {
+      // with the satellite image, the reference ice comes along (syncGround), so a new level of detail never
+      // takes over without its ground
+      const withRef = S.sat;
+      Promise.all([fetchBuf(`${origin()}/api3d/beds?enc=d16&ids=${bedKey}${dataArg()}`), withRef ? fetchBuf(refUrl(missing)).catch(() => null) : null])
+      .then(([buf, refBuf]) => {
         if (S.gl !== gl) return;               // the WebGL context was replaced meanwhile (contextRestored)
-        let off = 0;
+        // enc=d16 (api.py): decimetres as uint16 differences from the cell before; a server from before it
+        // answers float32, twice the length
+        const cells = missing.reduce((a, [r, s]) => { const [nx, ny] = dims(S.cfg.meshes[r], s); return a + nx * ny; }, 0);
+        const d16 = buf.byteLength === 2 * cells;
+        let off = 0, roff = 0;
         for (const [r, s] of missing) {
           const [nx, ny] = dims(S.cfg.meshes[r], s), n = nx * ny;
-          const bed = new Float32Array(buf, off, n); off += n * 4;
+          let bed;
+          if (d16) {
+            const d = new Uint16Array(buf, off, n); off += n * 2;
+            bed = new Float32Array(n);
+            for (let i = 0, v = 0; i < n; i++) { v = (v + d[i]) & 0xffff; bed[i] = v / 10; }
+          } else { bed = new Float32Array(buf, off, n); off += n * 4; }
           const old = S.glaciers.get(r), loading = S.pending.get(r);
           if (loading) { freeRecord(loading); S.pending.delete(r); }
-          if (old && old.ready) S.pending.set(r, makeRecord(r, s, bed));
-          else { if (old) freeRecord(old); S.glaciers.set(r, makeRecord(r, s, bed)); }
+          const G = makeRecord(r, s, bed);
+          if (refBuf && refBuf.byteLength >= roff + n * 2) setGroundRef(G, new Uint16Array(refBuf, roff, n));
+          roff += n * 2;
+          if (old && old.ready) S.pending.set(r, G);
+          else { if (old) freeRecord(old); S.glaciers.set(r, G); }
         }
         ok = true;
       }).catch(() => {}).finally(() => {
@@ -1031,6 +801,7 @@
       });
     }
 
+    syncGround(ids);
     // draw what is loaded (at its current level of detail) until the rest arrives
     S.visible = ids.map((r) => S.glaciers.get(r)).filter(Boolean);
     S.map.triggerRepaint();
@@ -1061,9 +832,8 @@
       S.frameShown = url; S.failures = 0;
       if (S.hover) showHover();            // the label follows the shown year
       S.map.triggerRepaint();
-      if (st.playing) {                       // read ahead: the next year of the same glaciers
-        const next = st.year >= S.cfg.years[1] ? S.cfg.years[0] : st.year + 1;
-        const nu = framesUrl(ready, st, next);
+      if (st.playing && st.year < S.cfg.years[1]) {   // read ahead: the next year of the same glaciers (none after
+        const nu = framesUrl(ready, st, st.year + 1);   // the last: the timelapse stops there, clientside.py)
         if (!S.prefetch.has(nu)) S.prefetch.set(nu, fetch(nu).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }));
         while (S.prefetch.size > 4) S.prefetch.delete(S.prefetch.keys().next().value);
       }
@@ -1142,12 +912,167 @@
   // lit from the south-west like the ice (LIGHT), fixed to the map so the shadows stay put when it turns
   const HILLSHADE = { id: "hillshade", type: "hillshade", source: "dem-hs",
                       paint: { "hillshade-illumination-direction": 225, "hillshade-illumination-anchor": "map" } };
+  // the satellite image: Esri World Imagery through our server's cache (cfg.sat_url; credited on the map and in the
+  // Impressum). It has its own light and shadow, so the hillshade is hidden under it.
+  // Two sources, to keep our server's tile cache small: the whole world up to tile zoom SAT_LO_MAXZOOM (enlarged
+  // beyond), and high resolution only for the Alps and their surroundings (cfg.hires_bounds, the box of the
+  // full-resolution terrain). Outside that box no finer tile is ever asked for.
+  // Trial: the Alps capped at zoom 11 (Esri's coarse mosaic, enlarged beyond), so the switch to the bright photos
+  // at zoom 12 (SAT_FIX_ZOOM) never happens; 17 for the full resolution.
+  const SAT_LO_MAXZOOM = 8, SAT_HI_MAXZOOM = 11;
+  const satSources = (cfg) => {
+    const b = cfg.hires_bounds || [cfg.alps_bounds[0][0] - 1.5, cfg.alps_bounds[0][1] - 1, cfg.alps_bounds[1][0] + 1.5, cfg.alps_bounds[1][1] + 1];
+    return {
+      "sat-lo": { type: "raster", tileSize: 256, maxzoom: SAT_LO_MAXZOOM, tiles: ["esrisat://{z}/{y}/{x}"] },
+      "sat": { type: "raster", tileSize: 256, minzoom: SAT_LO_MAXZOOM + 1, maxzoom: SAT_HI_MAXZOOM, bounds: b,
+               tiles: ["esrisat://{z}/{y}/{x}"] },
+    };
+  };
+  const SAT_LAYERS = ["sat-lo", "sat"];
+  // Esri switches imagery at tile zoom 12: up to 11 a darker, warmer mosaic, from 12 on bright high-resolution
+  // photos (~30% brighter in the Alps). So zooming to a glacier (and the near half of a tilted view) jumped in
+  // brightness. Tiles from zoom 12 on are recoloured to the overview's tones: per-channel curves (R, G, B; values at
+  // 0, 16, .. 256) from matching the histograms of zoom 11 and 12 over 8 Alpine areas (Aletsch, Rhone, Mer de Glace,
+  // Pasterze, ...). Without OffscreenCanvas the tiles are shown as they come.
+  const SAT_FIX_ZOOM = 12;
+  const SAT_CURVES = [[0, 2, 8, 18, 26, 35, 45, 56, 68, 83, 99, 118, 146, 179, 207, 234, 255],
+                      [0, 4, 10, 17, 26, 38, 47, 57, 66, 78, 92, 111, 142, 175, 204, 237, 255],
+                      [0, 1, 2, 5, 10, 16, 23, 33, 47, 63, 86, 116, 149, 180, 210, 241, 255]];
+  const SAT_LUT = SAT_CURVES.map((p) => Uint8ClampedArray.from({ length: 256 }, (_, v) => {
+    const i = Math.min(v >> 4, 15), f = (v - 16 * i) / 16;
+    return p[i] + f * (p[i + 1] - p[i]);
+  }));
+  const satCanFix = typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap === "function";
+  // The image's snow and firn reach beyond the model's ice (headwalls, ridges, snowfields), so near the glaciers they
+  // are taken out of the image itself: bright pixels with about as much blue as red (rock in these tones is warm),
+  // very bright ones also when slightly warm (firn, JPEG blocks), and bluish ones in shadow (but not the much bluer
+  // lakes) become rock, their brightness kept, stretched, as its shading. Rock tones as in GROUND_FS.
+  // "Near": within SNOW_PAD_M of a glacier's bounding box, fading out over SNOW_FADE_M, so bright limestone far
+  // from the glaciers is left alone.
+  const SNOW_PAD_M = 1000, SNOW_FADE_M = 1000;
+  const ss = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+  let snowBoxes = null;                             // [w, s, e, n] in Mercator 0..1, padded (S.cfg.meshes)
+  function snowMask(z, x, y, size) {
+    if (!S.cfg) return null;
+    if (!snowBoxes) {
+      snowBoxes = Object.values(S.cfg.meshes).map((m) => {
+        const [w, so, e, n] = m.bbox, a = maplibregl.MercatorCoordinate.fromLngLat([w, n]),
+              b = maplibregl.MercatorCoordinate.fromLngLat([e, so]), u = a.meterInMercatorCoordinateUnits();
+        return [a.x, a.y, b.x, b.y, u];
+      });
+    }
+    const n = 2 ** z, x0 = x / n, y0 = y / n, px = 1 / n / size;   // the tile in Mercator units, one pixel
+    let mask = null;
+    for (const [w, no, e, so, u] of snowBoxes) {
+      const pad = SNOW_PAD_M * u, fade = SNOW_FADE_M * u, out = pad + fade;
+      if (e + out < x0 || w - out > x0 + size * px || so + out < y0 || no - out > y0 + size * px) continue;
+      mask = mask || new Float32Array(size * size);
+      const i0 = Math.max(0, Math.floor((w - out - x0) / px)), i1 = Math.min(size - 1, Math.ceil((e + out - x0) / px));
+      const j0 = Math.max(0, Math.floor((no - out - y0) / px)), j1 = Math.min(size - 1, Math.ceil((so + out - y0) / px));
+      const wx = [];
+      for (let i = i0; i <= i1; i++) {
+        const mx = x0 + (i + 0.5) * px, d = Math.max(w - mx, mx - e, 0);
+        wx.push(1 - Math.min(Math.max((d - pad) / fade, 0), 1));
+      }
+      for (let j = j0; j <= j1; j++) {
+        const my = y0 + (j + 0.5) * px, d = Math.max(no - my, my - so, 0);
+        const wy = 1 - Math.min(Math.max((d - pad) / fade, 0), 1);
+        if (wy <= 0) continue;
+        for (let i = i0, o = j * size + i0; i <= i1; i++, o++) { const v = wy * wx[i - i0]; if (v > mask[o]) mask[o] = v; }
+      }
+    }
+    return mask;
+  }
+  function desnow(d, mask, size) {
+    const n = size * size, wt = new Float32Array(n);
+    for (let o = 0, i = 0; o < n; i += 4, o++) {
+      if (mask[o] <= 0) continue;
+      const r = d[i], g = d[i + 1], b = d[i + 2], lum = 0.3 * r + 0.59 * g + 0.11 * b, br = b / Math.max(r, 1);
+      wt[o] = mask[o] * Math.max(ss(0.80, 0.92, br) * ss(95, 140, lum), ss(185, 215, lum) * ss(0.66, 0.78, br),
+                                 ss(0.98, 1.12, br) * ss(35, 65, lum) * (1 - ss(1.35, 1.6, br)));
+    }
+    // the colour in a JPEG comes in 8-16 pixel blocks: the weight is smoothed over 9x9 pixels so the blocks' edges
+    // do not show as squares
+    const box = (src, dst, step, along) => {
+      for (let a = 0; a < size; a++) {
+        const base = a * along;
+        let sum = 0;
+        for (let k = -4; k <= 4; k++) sum += src[base + Math.min(Math.max(k, 0), size - 1) * step];
+        for (let k = 0; k < size; k++) {
+          dst[base + k * step] = sum / 9;
+          sum += src[base + Math.min(k + 5, size - 1) * step] - src[base + Math.max(k - 4, 0) * step];
+        }
+      }
+    };
+    const tmp = new Float32Array(n), w = new Float32Array(n);
+    box(wt, tmp, 1, size); box(tmp, w, size, 1);
+    for (let o = 0, i = 0; o < n; i += 4, o++) {
+      const v = Math.min(w[o] * 1.15, 1);
+      if (v <= 0.005) continue;
+      const r = d[i], g = d[i + 1], b = d[i + 2], lum = 0.3 * r + 0.59 * g + 0.11 * b;
+      const f = Math.min(Math.max((lum - 60) / 190, 0), 1) ** 1.6;
+      // the ground's rock tones (GROUND_FS), dark to light with the pixel's brightness
+      d[i] += (70 + 92 * f - r) * v; d[i + 1] += (66 + 88 * f - g) * v; d[i + 2] += (57 + 76 * f - b) * v;
+    }
+  }
+  // If the satellite tiles do not come (the server's /sat/ cache not set up, Esri down), the map falls back to the
+  // dark hillshade instead of leaving the ground empty: after SAT_FAIL_LIMIT failures before any success.
+  const SAT_FAIL_LIMIT = 6;
+  let satOk = 0, satFailed = 0;
+  function satFailure() {
+    if (satOk || ++satFailed < SAT_FAIL_LIMIT || !S.sat) return;
+    S.sat = false;
+    document.documentElement.toggleAttribute("data-satellite", false);
+    const map = S.map;
+    if (!map || map === true || !map.getLayer("sat")) return;
+    for (const id of SAT_LAYERS) map.setLayoutProperty(id, "visibility", "none");
+    map.setLayoutProperty("hillshade", "visibility", "visible");
+    refreshDrape();
+  }
+  async function satTile(params, abort) {
+    try {
+      const out = await satTileLoad(params, abort);
+      satOk++;
+      return out;
+    } catch (e) {
+      if (!abort.signal.aborted) satFailure();
+      throw e;
+    }
+  }
+  async function satTileLoad(params, abort) {
+    const [z, y, x] = params.url.slice("esrisat://".length).split("/").map(Number);
+    const url = S.cfg.sat_url.replace("{z}", z).replace("{y}", y).replace("{x}", x);
+    const res = await fetch(/^https?:/.test(url) ? url : origin() + url, { signal: abort.signal });   // absolute: another server's (SAT_URL)
+    // an HTML page instead of an image: the request reached the app, /sat/ is not set up in nginx
+    if (!res.ok || !(res.headers.get("content-type") || "").startsWith("image/")) throw new Error("satellite tile " + res.status);
+    const buf = await res.arrayBuffer();
+    if (!satCanFix) return { data: buf };
+    const img = await createImageBitmap(new Blob([buf]));
+    const mask = snowMask(z, x, y, img.width);
+    if (z < SAT_FIX_ZOOM && !mask) { img.close(); return { data: buf }; }
+    const cv = new OffscreenCanvas(img.width, img.height), cx = cv.getContext("2d", { willReadFrequently: true });
+    cx.drawImage(img, 0, 0); img.close();
+    const im = cx.getImageData(0, 0, cv.width, cv.height), d = im.data, [lr, lg, lb] = SAT_LUT;
+    if (z >= SAT_FIX_ZOOM) for (let i = 0; i < d.length; i += 4) { d[i] = lr[d[i]]; d[i + 1] = lg[d[i + 1]]; d[i + 2] = lb[d[i + 2]]; }
+    if (mask) desnow(d, mask, cv.width);
+    cx.putImageData(im, 0, 0);
+    return { data: cv.transferToImageBitmap() };
+  }
+  // no fade: the terrain caches draped layers, a half-faded tile would stay visible
+  // a little lighter than Esri's coarse mosaic, which looked dark overall
+  const satLayer = (id) => ({ id, type: "raster", source: id, paint: { "raster-fade-duration": 0,
+    "raster-brightness-min": 0.06, "raster-contrast": 0.05, "raster-saturation": 0.05 } });
 
   function init(cfg) {
     const el = document.getElementById("map3d");
     if (!el || !window.maplibregl) return false;
+    maplibregl.addProtocol("esrisat", satTile);   // the satellite tiles, recoloured (satSources)
     S.cfg = cfg;
     document.documentElement.lang = cfg.lang;
+    // the satellite image is the map, through our own server (cfg.sat_url, an nginx cache of Esri's tiles: visitors
+    // never contact Esri). A page from before that has no sat_url: the dark hillshade instead.
+    S.sat = !!cfg.sat_url;
+    document.documentElement.toggleAttribute("data-satellite", S.sat);   // shows the imagery credit (style3d.css)
     S.urlView = viewFromUrl();
     S.names = new Map(cfg.glaciers.features.map((f) => [f.properties.rgi, f.properties.name]));
     S.centres = cfg.glaciers.features.map((f) => [f.properties.rgi, f.geometry.coordinates]);
@@ -1177,14 +1102,14 @@
     S.map = map;
     // phones drop the WebGL context under memory pressure or in the background; MapLibre restores its own layers
     // but not the ice: everything on the GPU is gone, so it is added again and reloaded. MapLibre 6 keeps custom
-    // layers in the style without setting them up again, so they are removed first: onAdd runs in the new context.
-    // Both are the last layers, so adding them again keeps the order.
+    // layers in the style without setting them up again, so it is removed first: onAdd runs in the new context.
+    // They are the last layers (the stars after the ice), so adding them again keeps the order.
     map.on("webglcontextrestored", () => {
       const readd = () => {
         S.glaciers.clear(); S.pending.clear(); S.visible = []; S.progs = {}; S.frameShown = null; S.frameReq = null;
-        S.gpu = undefined;                    // the GPU flow lines are set up again in the new context
         S.appliedVar = null; S.appliedTheme = null;
-        for (const L of [iceLayer, flowLayer]) { if (map.getLayer(L.id)) map.removeLayer(L.id); map.addLayer(L); }
+        for (const L of [iceLayer, starsLayer]) if (map.getLayer(L.id)) map.removeLayer(L.id);
+        map.addLayer(iceLayer); map.addLayer(starsLayer);
         // MapLibre 6 keeps the terrain's draped tiles from before the loss, which show the raw elevation tiles
         // (purple-blue ground): the terrain is switched off and on so they are drawn again
         map.setTerrain(null); map.setTerrain(TERRAIN);
@@ -1193,24 +1118,34 @@
       if (map.isStyleLoaded()) readd(); else map.once("style.load", readd);
     });
     window._map3d = map;   // handy for debugging in the console
-    map.addControl(themeControl(), "top-right");   // above the zoom buttons
-    map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), "top-right");   // compass only
-    map.addControl(homeControl(), "top-right");     // under the compass
+    map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: false }), "top-right");   // compass only
+    mountHome(map);                                  // beside the search field (a map control under the compass if missing)
     updateHome();
+    mountCompass();
     compassToggle(map);
     trackPanelHeight();
+    yearReset();
+    footFit();
 
     map.on("load", () => {
       map.addSource("dem", demSource(cfg));   // its sources are credited in the Impressum ("Daten und Quellen")
       map.addSource("dem-hs", demSource(cfg));   // hillshade wants its own source
       map.setTerrain(TERRAIN);
       map.addLayer(HILLSHADE);
+      for (const [id, src] of Object.entries(satSources(cfg))) {   // low resolution first, the Alps' on top
+        map.addSource(id, src);
+        map.addLayer({ ...satLayer(id), layout: { visibility: S.sat ? "visible" : "none" } });
+      }
+      map.setLayoutProperty("hillshade", "visibility", S.sat ? "none" : "visible");
       map.addLayer(iceLayer);
-      map.addLayer(flowLayer);
+      map.addLayer(starsLayer);                // last: it fills only what nothing else covered
 
       // glacier label on hover, selection on click (no markers: the ice itself shows where glaciers are)
-      S.popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: "glacier-tip",
-                                       maxWidth: "340px" });
+      // always above the point. With a mouse just above the pointer; on touch screens a dashed line down to a dot
+      // in the ice's colour there (as the peak labels; style3d.css), so it shows where it means without a pointer
+      S.popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, anchor: "bottom",
+                                       offset: [0, FINE_POINTER ? -TIP_GAP : -TIP_STEM],
+                                       className: "glacier-tip", maxWidth: "340px" });
       let hoverFrame = 0;
       map.on("mousemove", (e) => {
         if (hoverFrame) return;
@@ -1218,7 +1153,6 @@
           hoverFrame = 0;
           const onLabel = e.originalEvent.target.closest && e.originalEvent.target.closest(".peak-label");
           const rgi = onLabel ? null : pickGlacier(e);
-          map.getCanvas().style.cursor = rgi ? "pointer" : "";
           S.hover = rgi ? { rgi, lngLat: e.lngLat } : null;
           showHover();
         });
@@ -1226,7 +1160,8 @@
       map.on("mouseout", () => { S.hover = null; showHover(); });
       map.on("click", (e) => {
         if (e.originalEvent.target.closest && e.originalEvent.target.closest(".peak-label")) return;
-        const rgi = pickGlacier(e);
+        let rgi = pickGlacier(e);
+        if (rgi && !iceUnder({ rgi, lngLat: e.lngLat })) rgi = null;   // bare ground where the glacier was
         if (rgi && window.dash_clientside && window.dash_clientside.set_props) {
           window.dash_clientside.set_props("rgi_select", { data: { rgi, t: Date.now() } });
         }
@@ -1247,10 +1182,23 @@
   // ---------------------------------------------------------------- hover label
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-  // name (the RGI ID for unnamed glaciers) and the shown property (thickness if nothing else) under the cursor
+  // Is the glacier there in the shown year? Close up (zoom 10 on): ice in the cell under the pointer, so the
+  // ground a glacier has left gets no label; in the overview (picked by its centre): any ice left at all. Not
+  // loaded yet: yes.
+  function iceUnder(h) {
+    const G = S.glaciers && S.glaciers.get(h.rgi);
+    if (!G || !G.ready || !G.thk) return true;
+    if (S.map.getZoom() < 10) return G.hasIce !== false;
+    const k = cellAt(G, h.lngLat);
+    return k >= 0 && G.thk[k] > 0;
+  }
+
+  // name (the RGI ID for unnamed glaciers) and the shown property (thickness if nothing else) under the cursor,
+  // only where the glacier is in the shown year (iceUnder; checked again when the year changes)
   function showHover() {
-    const h = S.hover, popup = S.popup;
-    if (!h) { popup.remove(); return; }
+    const h = S.hover, popup = S.popup, on = !!h && iceUnder(h);
+    S.map.getCanvas().style.cursor = on ? "pointer" : "";
+    if (!on) { popup.remove(); return; }
     const st = S.state || {}, name = S.names.get(h.rgi) || h.rgi;
     let html = `<div class="tip-name">${esc(name)}</div>`;
     const here = valueAt(h.rgi, h.lngLat);
@@ -1263,6 +1211,22 @@
       html += `<div class="tip-here">${esc(what)} <b>${v} ${esc(unit)}</b></div>`;
     }
     popup.setLngLat(h.lngLat).setHTML(html).addTo(S.map);
+    // the dot at the line's end in the colour of the ice under it (the colour bar's scale, unlit)
+    const el = popup.getElement(), v = here && here.value != null ? S.cfg.vars[here.variable] : null;
+    if (el && v) {
+      const k = Math.round(Math.min(Math.max((here.value - v.lo) / (v.hi - v.lo), 0), 1) * 255) * 3;
+      el.style.setProperty("--tip-dot", `rgb(${v.lut[k]}, ${v.lut[k + 1]}, ${v.lut[k + 2]})`);
+    } else if (el) el.style.removeProperty("--tip-dot");
+  }
+
+  // grid index of a loaded glacier at a map position (from the grid's corners), or -1
+  function cellAt(G, lngLat) {
+    const m = S.cfg.meshes[G.rgi], P = maplibregl.MercatorCoordinate.fromLngLat(lngLat, 0), [C0, C1, , C3] = G.corners;
+    const ex = C1.x - C0.x, ey = C1.y - C0.y, fx = C3.x - C0.x, fy = C3.y - C0.y, det = ex * fy - ey * fx;
+    const dx = P.x - C0.x, dy = P.y - C0.y, u = (dx * fy - dy * fx) / det, v = (ex * dy - ey * dx) / det;
+    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return -1;
+    const i = Math.min(Math.round(u * (m.nx - 1) / G.s), G.nx - 1), j = Math.min(Math.round(v * (m.ny - 1) / G.s), G.ny - 1);
+    return j * G.nx + i;
   }
 
   // the drawn ice and property value of a glacier at a map position: the grid cell from the grid's corners
@@ -1278,7 +1242,8 @@
     if (!(t > 0)) return { variable: G.variable, value: null };
     if (G.variable === "thk" || !G.prop) return { variable: "thk", value: t };
     const q = G.prop[k], c = S.cfg.vars[G.variable];
-    return { variable: G.variable, value: q === 255 ? null : c.offset + q * c.scale };
+    if (q === 255 || (G.variable === "smb" && t < 0.5)) return { variable: G.variable, value: null };   // -10: no ice (applyFrame)
+    return { variable: G.variable, value: c.offset + q * c.scale };
   }
 
   // the glacier under the pointer: the nearest centre within a few pixels, else (zoomed in) the glacier
@@ -1317,35 +1282,113 @@
     map.triggerRepaint();
   }
 
-  // the top panel's height as a CSS variable: on phones the map buttons sit below the full-width panel
+  // the top panel's bottom and height as CSS variables: on phones the map buttons sit below the full-width panel,
+  // on wide screens the compass beside it is as tall
   function trackPanelHeight() {
     const panel = document.querySelector(".title-card");
     if (!panel || !window.ResizeObserver) return;
-    const set = () => document.documentElement.style.setProperty("--panel-bottom", panel.getBoundingClientRect().bottom + "px");
+    const set = () => {      // its bottom (phones: the map buttons below it) and height (desktop: the compass as tall)
+      const r = panel.getBoundingClientRect(), st = document.documentElement.style;
+      st.setProperty("--panel-bottom", r.bottom + "px");
+      st.setProperty("--panel-h", Math.round(r.height) + "px");
+    };
     new ResizeObserver(set).observe(panel);
     window.addEventListener("resize", set);
     set();
   }
 
-  // light/dark switch as a map control above the zoom buttons; it presses the (hidden) Dash button, which owns
-  // the theme
+  // the bottom row in one line: in full where it fits; else with the satellite credit shortened to what fits
+  // ("© Esri, Maxar, …", html[data-foot-tight]; in full in its tooltip and on the sources page, as Esri's own
+  // widgets shorten it); only where not even "© Esri, …" fits, the credit above the links (html[data-foot-wrap]).
+  // The logos centred on the text. Measured, not by a screen-width rule: it depends on the language, the zoom and
+  // the logos' size; with the parts' full widths (scrollWidth), so it cannot flip back and forth.
+  const FOOT_GAP = 16;                                   // px at least between the links and the logos
+  const CREDIT_MIN = 70;                                 // px: "© Esri, …" at the phones' size
+  function footFit() {
+    const legal = document.querySelector(".legal-corner"), logos = document.querySelector(".logo-corner");
+    if (!legal || !logos) return;
+    const html = document.documentElement;
+    const fit = () => {
+      const parts = [...legal.children].filter((e) => e.offsetWidth), gap = parseFloat(getComputedStyle(legal).columnGap) || 0;
+      const text = parts.reduce((w, e) => w + e.scrollWidth, 0) + gap * Math.max(parts.length - 1, 0);
+      const room = logos.getBoundingClientRect().left - legal.getBoundingClientRect().left - FOOT_GAP;
+      const credit = legal.querySelector(".sources-link"), cw = credit ? credit.scrollWidth : 0;
+      const tight = text > room && text - cw + Math.min(cw, CREDIT_MIN) <= room;
+      html.toggleAttribute("data-foot-tight", tight);
+      html.toggleAttribute("data-foot-wrap", text > room && !tight);
+      legal.style.maxWidth = tight ? `${Math.floor(room)}px` : "";
+      logos.style.bottom = "";                           // the stylesheet's, then centred on the text
+      const l = legal.getBoundingClientRect(), g = logos.getBoundingClientRect();
+      // on the middle of the capitals, not of the line box (that holds room for descenders: the text looks higher
+      // than its box; measured 1.7-1.9 px, 0.15 em)
+      const em = parseFloat(getComputedStyle(legal.querySelector(".legal-links") || legal).fontSize) || 12;
+      logos.style.bottom = `${parseFloat(getComputedStyle(logos).bottom) + (g.top + g.bottom - l.top - l.bottom) / 2 + 0.15 * em}px`;
+    };
+    if (window.ResizeObserver) {                         // fonts, logos and the satellite credit arrive later
+      const ro = new ResizeObserver(() => requestAnimationFrame(fit));
+      [...legal.children, ...logos.children].forEach((e) => ro.observe(e));
+      // the links in the other language (the language button replaces them): watched and measured anew
+      if (window.MutationObserver) new MutationObserver(() => {
+        [...legal.children].forEach((e) => ro.observe(e));
+        requestAnimationFrame(fit);
+      }).observe(legal, { childList: true });
+    }
+    window.addEventListener("resize", fit);
+    fit();
+  }
+
+  // a double click or double tap on the year slider goes back to the present year (within the model's years)
+  function yearReset() {
+    const reset = () => {
+      const [y0, y1] = S.cfg.years, now = Math.min(Math.max(new Date().getFullYear(), y0), y1);
+      if (window.dash_clientside && window.dash_clientside.set_props) window.dash_clientside.set_props("year_slider", { value: now });
+    };
+    let last = 0, lx = 0;
+    document.addEventListener("pointerup", (e) => {
+      if (!e.target.closest || !e.target.closest(".dock .year")) return;
+      if (e.pointerType === "mouse") return;            // a mouse has dblclick
+      const t = performance.now();
+      if (t - last < 350 && Math.abs(e.clientX - lx) < 40) { last = 0; reset(); } else { last = t; lx = e.clientX; }
+    });
+    document.addEventListener("dblclick", (e) => { if (e.target.closest && e.target.closest(".dock .year")) reset(); });
+  }
+
   // the button under the compass, as a map control like it: while there is a way back (html[data-away],
   // updateHome) a house, back to all glaciers (goHome); in the overview a snowflake that selects the default
   // glacier (Great Aletsch, the view on page load)
+  function homeButton() {
+    const btn = S.homeBtn = document.createElement("button");
+    btn.type = "button";
+    btn.addEventListener("click", () => {
+      if (!S.loaded) return;
+      if (document.documentElement.dataset.away != null) goHome();
+      else window.dash_clientside.set_props("rgi_select", { data: { rgi: S.cfg.default_rgi || DEFAULT_RGI, t: Date.now() } });
+    });
+    return btn;
+  }
+  // in the top panel right of the search field, the same height; the field's own parts (×, results, completion)
+  // make room for it (style3d.css [data-home]: an attribute, as Dash sets the box's class)
+  function mountHome(map) {
+    const box = document.querySelector(".glacier-search");
+    if (!box) { map.addControl(homeControl(), "top-right"); return; }
+    const btn = homeButton();
+    btn.className = "gs-home";
+    btn.innerHTML = '<span class="gs-home-icon" aria-hidden="true"></span>';
+    // a tap or click does not move the focus into the search box: it would open the result list (focus-within);
+    // reached by keyboard it may have the focus (style3d.css keeps the list closed then)
+    btn.addEventListener("pointerdown", (e) => e.preventDefault());
+    box.appendChild(btn);
+    box.dataset.home = "";
+  }
+
   function homeControl() {
     let box;
     return {
       onAdd() {
         box = document.createElement("div");
         box.className = "maplibregl-ctrl maplibregl-ctrl-group home-ctrl";
-        const btn = S.homeBtn = document.createElement("button");
-        btn.type = "button";
+        const btn = homeButton();
         btn.innerHTML = '<span class="maplibregl-ctrl-icon" aria-hidden="true"></span>';
-        btn.addEventListener("click", () => {
-          if (!S.loaded) return;
-          if (document.documentElement.dataset.away != null) goHome();
-          else window.dash_clientside.set_props("rgi_select", { data: { rgi: S.cfg.default_rgi || DEFAULT_RGI, t: Date.now() } });
-        });
         box.appendChild(btn);
         return box;
       },
@@ -1353,48 +1396,48 @@
     };
   }
 
-  function themeControl() {
-    let box;
-    return {
-      onAdd() {
-        box = document.createElement("div");
-        box.className = "maplibregl-ctrl maplibregl-ctrl-group theme-ctrl";
-        const btn = document.createElement("button");
-        btn.type = "button"; btn.title = S.cfg.t.theme; btn.setAttribute("aria-label", btn.title);
-        const sync = () => { btn.textContent = document.documentElement.dataset.theme === "light" ? "☾" : "☀"; };
-        btn.addEventListener("click", () => { const b = document.getElementById("theme_toggle"); if (b) b.click(); });
-        new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-        sync();
-        box.appendChild(btn);
-        return box;
-      },
-      onRemove() { box.remove(); },
-    };
-  }
-
-  // the compass turns the map to north and flat; pressed again before the camera moves elsewhere, it turns back to
-  // the bearing and tilt from before. Runs ahead of MapLibre's own click handler (capture phase) so it can stop it.
+  // the compass toggles the top-down view: pressed, the map turns to north and flat (looking straight down);
+  // pressed again before the camera moves elsewhere, it goes back to the bearing and tilt from before. Pressed while
+  // already top-down with no view to go back to, it tilts to TILT_PITCH. Handled here entirely, ahead of MapLibre's
+  // own click handler (capture phase, which is stopped: that one turned only to north and kept the tilt).
   // On touch screens one tap gives two clicks (MapLibre's own from the touch, then the browser's): the second within
   // half a second is dropped, or it would count as the second press and turn straight back.
+  const TILT_PITCH = 60;
+  // MapLibre's compass (its drag to rotate stays with the button) moved into the top bar, after the language
+  // button; without the bar it stays in the map's corner
+  function mountCompass() {
+    const bar = document.querySelector(".title-card");
+    const group = document.querySelector(".maplibregl-ctrl-compass");
+    if (!bar || !group || !group.parentElement) return;
+    group.parentElement.classList.add("compass-slot");
+    bar.appendChild(group.parentElement);
+  }
+
   function compassToggle(map) {
     let before = null, after = null, last = 0;
     const same = (a, b) => Math.abs(a.zoom - b.zoom) < 0.01 && Math.abs(a.center.lng - b.center.lng) < 1e-6
       && Math.abs(a.center.lat - b.center.lat) < 1e-6 && Math.abs(a.bearing - b.bearing) < 0.5 && Math.abs(a.pitch - b.pitch) < 0.5;
     const cam = () => ({ center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() });
-    map.getContainer().addEventListener("click", (e) => {
+    // on the document: the compass sits in the top bar (mountCompass), outside the map's container
+    document.addEventListener("click", (e) => {
       if (!e.target.closest || !e.target.closest(".maplibregl-ctrl-compass")) return;
-      if (e.timeStamp - last < 500) { e.stopPropagation(); return; }
+      e.stopPropagation(); e.preventDefault();
+      if (e.timeStamp - last < 500) return;
       last = e.timeStamp;
-      if (before && (!after || same(cam(), after))) {      // also while the reset is still turning
-        e.stopPropagation();
+      if (before && (!after || same(cam(), after))) {      // back, also while the turn is still running
         map.easeTo({ bearing: before.bearing, pitch: before.pitch, duration: 1000 });
         before = after = null;
         return;
       }
       const now = cam();
-      if (Math.abs(now.bearing) < 0.5 && now.pitch < 0.5) { before = after = null; return; }   // already north and flat
+      if (Math.abs(now.bearing) < 0.5 && now.pitch < 0.5) {    // already top-down: tilt
+        before = after = null;
+        map.easeTo({ pitch: TILT_PITCH, duration: 1000 });
+        return;
+      }
       before = now; after = null;
-      map.once("moveend", () => { after = cam(); });     // where the reset ends: a second press only counts there
+      map.easeTo({ bearing: 0, pitch: 0, duration: 1000 });
+      map.once("moveend", () => { after = cam(); });     // where the turn ends: a second press only counts there
     }, true);
   }
 
@@ -1563,10 +1606,37 @@
 
   // ---------------------------------------------------------------- peak labels
   // Name and height above the summits in view, with a dashed line down to the summit; a click flies there.
-  // Only the most prominent and high peaks (about a tenth, score > 0 from tools/build_peaks.py); the rest are in
-  // the search. HTML markers: MapLibre puts them on the terrain and hides them behind mountains. Where labels
-  // would overlap, the higher score wins. From zoom PEAK_ZOOM on, at most PEAK_MAX (fewer on phones).
-  const PEAK_ZOOM = 10.5, PEAK_MAX = 20, STEM = 26;
+  // Just for orientation, so few: the well-known summits (PEAK_FAMOUS, names as in the peak list) and the
+  // highest-ranked others (score >= PEAK_MIN_SCORE from tools/build_peaks.py: isolation x height²), without
+  // side summits within PEAK_SPACING_KM of a better one (Kleinglockner, Dunantspitze, ...): about 45 in the Alps
+  // (pickLabelPeaks). All the others are in the search. HTML markers: MapLibre puts them on the terrain and hides
+  // them behind mountains. Where labels would overlap, the famous ones win, then the higher score. From zoom
+  // PEAK_ZOOM on, at most PEAK_MAX (fewer on phones).
+  const PEAK_ZOOM = 10.5, PEAK_MAX = 8, PEAK_MAX_PHONE = 4, STEM = 26;
+  const PEAK_MIN_SCORE = 200, PEAK_SPACING_KM = 2;
+  const PEAK_FAMOUS = new Set([
+    "Mont Blanc / Monte Bianco", "Matterhorn", "Dufourspitze", "Liskamm Ostgipfel", "Weisshorn", "Dom", "Dent Blanche",
+    "Ober Gabelhorn", "Zinalrothorn", "Grand Combin de Grafeneire", "Eiger", "Mönch", "Jungfrau", "Finsteraarhorn",
+    "Aletschhorn", "Schreckhorn", "Titlis", "Tödi", "Grandes Jorasses / Pointe Walker", "Aiguille Verte",
+    "Gran Paradiso", "Barre des Écrins", "Grand Pic de la Meije", "Piz Bernina", "Pizzo Palù Centrale", "Piz Buin",
+    "Monte Disgrazia", "Ortler - Ortles", "Monte Adamello", "Wildspitze", "Weißkugel - Palla Bianca",
+    "Großglockner", "Großvenediger", "Hoher Dachstein"]);
+  // the peaks that may get a label, best first: [peak, priority]
+  function pickLabelPeaks(peaks) {
+    const pri = (p) => (PEAK_FAMOUS.has(p[1]) ? 1e6 : 0) + p[7];
+    const cand = peaks.filter((p) => p[7] > 0 && (PEAK_FAMOUS.has(p[1]) || p[7] >= PEAK_MIN_SCORE))
+      .sort((p, q) => pri(q) - pri(p));
+    const keep = [];
+    for (const p of cand) {
+      const [x, y] = p[4], k = Math.cos(y * Math.PI / 180);
+      if (keep.some((q) => Math.hypot((x - q[4][0]) * k, y - q[4][1]) * 111.2 < PEAK_SPACING_KM)) continue;
+      keep.push(p);
+    }
+    return keep;
+  }
+  const TIP_STEM = 30;                            // the glacier label's line (px), style3d.css .glacier-tip
+  const TIP_GAP = 12;                             // with a mouse: no line, the label just above the pointer
+  const FINE_POINTER = !!(window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches);
   function peakMarker(p) {
     const el = document.createElement("div");
     el.className = "peak-label";
@@ -1612,10 +1682,10 @@
     };
     S.cfg.cities.forEach((c, i) => { if (inView(c[1], c[2]) && place(c[1], c[2], c[0].length, 8)) cities.add(i); });
     if (map.getZoom() >= PEAK_ZOOM && S.peaks) {
-      const max = W < 640 ? 8 : PEAK_MAX;
-      const cand = S.peaks.filter((p) => p[7] > 0 && inView(p[4][0], p[4][1]))
-        .sort((p, q) => q[7] - p[7]);
-      for (const p of cand) {
+      const max = W < 640 ? PEAK_MAX_PHONE : PEAK_MAX;
+      S.labelPeaks = S.labelPeaks || pickLabelPeaks(S.peaks);
+      for (const p of S.labelPeaks) {
+        if (!inView(p[4][0], p[4][1])) continue;
         if (shown.size >= max) break;
         if (place(p[4][0], p[4][1], p[1].length + (p[2] != null ? 7 : 0), STEM)) shown.add(p[0]);
       }
@@ -1652,14 +1722,27 @@
     if (cam) S.map.flyTo({ center: cam.center, zoom: cam.zoom, pitch: 0, bearing: 0, duration: 2000, essential: true });
   }
 
+  // Usage statistics: which glaciers are looked at. A tiny request that nginx answers itself (cfg.hit_url, 204) and
+  // writes only to the anonymised statistics log (privacy page). "start": the glacier the page opened with (from a
+  // link); "pick": chosen on the map or in the search.
+  function countGlacier(rgi) {
+    if (!S.cfg.hit_url) return;
+    const how = S.firstFlyDone ? "pick" : "start";    // set after the page's first apply
+    try { fetch(`${S.cfg.hit_url}?g=${encodeURIComponent(rgi)}&how=${how}`, { keepalive: true, cache: "no-store" }).catch(() => {}); }
+    catch (e) { /* statistics only */ }
+  }
+
   function apply() {
     if (!S.loaded || !S.state) return;
     const st = S.state, map = S.map;
     let restyled = false;
-    if (S.appliedTheme !== st.theme) { setTheme(st.theme); S.appliedTheme = st.theme; restyled = true; }
+    // the map always has the dark look (the satellite image, space around the globe; without the image the dark
+    // hillshade); only the panels follow the visitor's light or dark setting (data-theme, config.INDEX_STRING)
+    if (S.appliedTheme !== "dark") { setTheme("dark"); S.appliedTheme = "dark"; restyled = true; }
     if (S.appliedVar !== st.variable) { setLut(st.variable); S.appliedVar = st.variable; }
     const newGlacier = st.rgi !== S.rgi;
     S.rgi = st.rgi;
+    if (newGlacier && st.rgi) countGlacier(st.rgi);
     if (restyled) refreshDrape();
     if (newGlacier && S.urlView) {
       // opened from a link with a camera: stay there. The selection may still be on its way from the
@@ -1695,19 +1778,71 @@
     }
   });
 
-  // the switch to the other language keeps the current view (glacier, scenario, year, camera)
-  document.addEventListener("click", (e) => {
-    const a = e.target.closest && e.target.closest("a.lang-switch");
-    if (a) a.href = a.getAttribute("href").split("?")[0] + window.location.search;
-  });
+  // completion in the search field: when the first result's name starts with what was typed, the rest of it
+  // shows faintly behind the text; Tab (or → at the end) takes it over. Typed in another language (a peak's other
+  // name) or in the middle of a name, nothing is offered and Tab moves on as usual.
+  function completion(box) {
+    const input = box.querySelector("input"), first = box.querySelector(".gs-results:not(.is-empty) .gs-hit .gs-name");
+    const typed = input.value;
+    if (!first || !typed.trim() || document.activeElement !== input || input.selectionStart !== typed.length) return null;
+    const name = first.textContent;
+    return name.length > typed.length && name.toLowerCase().startsWith(typed.toLowerCase()) ? name : null;
+  }
+  function setField(input, value) {                     // as if typed: React (Dash) takes it from the input event
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function updateGhost(box) {
+    let ghost = box.querySelector(".gs-ghost");
+    if (!ghost) {
+      ghost = document.createElement("div");
+      ghost.className = "gs-ghost"; ghost.setAttribute("aria-hidden", "true");
+      ghost.innerHTML = "<span class=\"gs-ghost-typed\"></span><span class=\"gs-ghost-rest\"></span>";
+      box.appendChild(ghost);
+    }
+    const input = box.querySelector("input"), name = completion(box);
+    const fits = input.scrollWidth <= input.clientWidth;   // a scrolled field would put the rest in the wrong place
+    ghost.classList.toggle("is-shown", !!name && fits);
+    if (name) {
+      // where and how the field draws its text, taken from the input itself (Dash 4 puts the field's class on a
+      // wrapper and styles the input on its own), so the rest follows the typed text exactly
+      const cs = getComputedStyle(input), ib = input.getBoundingClientRect(), bb = box.getBoundingClientRect();
+      ghost.style.paddingLeft = `${ib.left - bb.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth)}px`;
+      for (const k of ["fontFamily", "fontSize", "fontWeight", "letterSpacing"]) ghost.style[k] = cs[k];
+      ghost.firstChild.textContent = input.value; ghost.lastChild.textContent = name.slice(input.value.length);
+    }
+  }
+  {
+    const watch = () => {
+      const box = document.querySelector(".glacier-search"), res = box && box.querySelector(".gs-results");
+      if (!res) { setTimeout(watch, 300); return; }  // Dash renders the layout after this script
+      new MutationObserver(() => updateGhost(box)).observe(res, { childList: true, subtree: true, attributes: true });
+      // the selected glacier (name, RGI ID) is drawn over the field only while the field holds exactly its name:
+      // checked at every keystroke, so deleting never shows it over other text or the placeholder
+      const input = box.querySelector("input"), shown = box.querySelector("#glacier_display_name");
+      const sync = () => box.toggleAttribute("data-sel-text", !!shown && !!shown.textContent && input.value === shown.textContent);
+      if (input && shown) {
+        new MutationObserver(sync).observe(shown, { childList: true, characterData: true, subtree: true });
+        input.addEventListener("input", sync);
+        new MutationObserver(sync).observe(input, { attributes: true, attributeFilter: ["value"] });
+        sync();
+      }
+      for (const ev of ["input", "focusin", "focusout", "keyup", "click"]) box.addEventListener(ev, () => setTimeout(() => updateGhost(box), 0));
+    };
+    watch();
+  }
 
   // glacier search by keyboard: arrows move between the field and the results, Enter picks the highlighted result
-  // (Enter in the field picks the first one), typing goes back to the field, Esc closes the results
+  // (Enter in the field picks the first one), typing goes back to the field, Esc closes the results; Tab completes
   document.addEventListener("keydown", (e) => {
     const box = e.target.closest && e.target.closest(".glacier-search");
     if (!box) return;
     const input = box.querySelector("input"), hits = [...box.querySelectorAll(".gs-hit")];
     const at = hits.indexOf(e.target);
+    if (e.target === input && ((e.key === "Tab" && !e.shiftKey) || e.key === "ArrowRight")) {
+      const name = completion(box);
+      if (name) { e.preventDefault(); setField(input, name); return; }
+    }
     if (e.key === "Escape") { e.target.blur(); return; }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       if (!hits.length) return;
@@ -1761,7 +1896,6 @@
       apply();
     },
     busy() { return S.frameReq !== null || S.bedReq.size > 0; },
-    flowStats() { return { ...S.flowStats, zoom: S.map && S.map.getZoom && S.map.getZoom(), variable: S.state && S.state.variable }; },
     flyToPeak,
     peaks() { return S.peaks || []; },
   };

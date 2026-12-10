@@ -8,17 +8,29 @@ import legal
 
 from .api import BUILD, PEAKS_URL
 from .colours import VAR_STYLE, colour_stops, var_config
-from .store import ALPS_BOUNDS, GLACIER_IDS, GLACIERS, SERIES, WARMING
-from .terrain import DEM_MAXZOOM, TERRAIN_VERSION
+from .store import ALPS_BOUNDS, DATA_VERSION, GLACIER_IDS, GLACIERS, SERIES, WARMING
+from .terrain import DEM_MAXZOOM, TERRAIN_BOUNDS, TERRAIN_VERSION
 
 # page description and the preview shown when a link is shared (Mastodon, Slack, LinkedIn, messengers)
 SITE_URL = os.environ.get("SITE_URL", "https://www.glacier-evolution.nat.fau.de").rstrip("/")
 PAGE_TITLE = "Alpine glacier evolution — RGI 11"
 PAGE_TITLE_DE = "Entwicklung der Alpengletscher — RGI 11"
-PAGE_DESCRIPTION = ("Interactive 3D map of 380 glaciers in the European Alps from 2000 to 2100 under three "
-                    "greenhouse gas scenarios (RCP 2.6, 4.5, 8.5): ice thickness, flow speed, mass balance and "
+# the number of glaciers and scenarios from the store, the scenarios' names as "RCP 2.6, 4.5, 8.5" or
+# "SSP1-2.6, SSP2-4.5, ..." (one family per run)
+_NUM = {"en": {2: "two", 3: "three", 4: "four", 5: "five"}, "de": {2: "zwei", 3: "drei", 4: "vier", 5: "fünf"}}
+_SC = list(config.SCENARIO_LABELS.values())
+_SC_LIST = (_SC[0].split()[0] + " " + ", ".join(l.split()[-1] for l in _SC)) if all(l.startswith("RCP ") for l in _SC) \
+    else ", ".join(_SC)
+N_SC = {lang: _NUM[lang].get(len(_SC), str(len(_SC))) for lang in ("en", "de")}
+PAGE_DESCRIPTION = (f"Interactive 3D map of {len(GLACIERS)} glaciers in the European Alps from 2000 to 2100 under {N_SC['en']} "
+                    f"greenhouse gas scenarios ({_SC_LIST}): ice thickness, flow speed, mass balance and "
                     "temperature, modelled at FAU Erlangen-Nürnberg.")
-PREVIEW_IMAGE = "preview.jpg"                     # 1200 x 630, in code/assets
+PREVIEW_IMAGE = "preview.jpg"                     # 1200 x 630, in code/assets (a screenshot of the map)
+# its URL carries a hash of the file: services that show link previews (messengers, Mastodon, LinkedIn) keep the
+# image by URL, so a new screenshot gets a new URL and is fetched again
+import hashlib as _hashlib
+PREVIEW_URL = (f"{SITE_URL}/assets/{PREVIEW_IMAGE}?v="
+               + _hashlib.sha1((config.CODE_DIR / "assets" / PREVIEW_IMAGE).read_bytes()).hexdigest()[:10])
 
 META_TAGS = [
     {"name": "viewport", "content": "width=device-width, initial-scale=1"},
@@ -28,10 +40,10 @@ META_TAGS = [
     {"property": "og:title", "content": "Alpine glacier evolution 2000–2100"},
     {"property": "og:description", "content": PAGE_DESCRIPTION},
     {"property": "og:url", "content": SITE_URL + "/"},
-    {"property": "og:image", "content": f"{SITE_URL}/assets/{PREVIEW_IMAGE}"},
+    {"property": "og:image", "content": PREVIEW_URL},
     {"property": "og:image:width", "content": "1200"},
     {"property": "og:image:height", "content": "630"},
-    {"property": "og:image:alt", "content": "3D view of the Great Aletsch Glacier, coloured by ice thickness"},
+    {"property": "og:image:alt", "content": "3D view of the Great Aletsch Glacier on the satellite image, coloured by ice thickness"},
     {"name": "twitter:card", "content": "summary_large_image"},
 ]
 
@@ -52,23 +64,19 @@ TEXTS = {
         "cbar_title": "Click to choose what the colours show",
         "search": "Search glaciers and peaks…",
         "show_all": "Show all glaciers",
-        "title": "Alpine glaciers in ", "title_tip": "Back to all glaciers", "default_tip": "To the Great Aletsch Glacier",
-        "theme": "Switch light/dark theme",
+        "title_tip": "Back to all glaciers", "default_tip": "To the Great Aletsch Glacier",
         "intro_head": f"{N} Alpine glaciers, modelled from 2000 to 2100",
-        "intro": " under three greenhouse gas scenarios. Press ▶ to watch them change; the scenario button shows "
+        "intro": f" under {N_SC['en']} greenhouse gas scenarios. Press ▶ to watch them change; the scenario button shows "
                  "how much warmer the Alps get. Click a glacier or search for one (top) to fly there; click the colour "
                  "bar to show flow speed, mass balance or temperature. The model results are preliminary and may "
                  "still change.",
         "intro_ok": "Got it",
-        "prelim": "Preliminary model results",
-        "prelim_tip": "Preliminary results of ongoing research: they may change as the model and its input data "
-                      "are improved",
-        "scenario": "RCP scenario", "scenario_tip": "Click to choose the greenhouse gas scenario",
+        "scenario": "Climate scenario", "scenario_tip": "Click to choose the greenhouse gas scenario",
         "play": " Play", "pause": " Pause", "play_tip": "Play or pause the years",
-        "funded": "Funded by the European Union · European Research Council",
-        "funded_short": "Funded by the European Union",
         "igm_tip": "Modelled with IGM, the Instructed Glacier Model",
         # in the browser
+        "global_tip": "Global warming in {year} compared with 1850–1900 in this scenario: IPCC AR6 best estimate "
+                      "(20-year means, interpolated)",
         "warming_tip": "Warming of the Alps around {year} (11-year average) compared with pre-industrial times "
                        "(1871–1900): climate model plus observed warming up to 2000–2019 (MeteoSwiss)",
         "largest": "Largest glaciers", "none": "Nothing found", "peak": "Peak", "glacier": "Glacier",
@@ -76,28 +84,24 @@ TEXTS = {
         "update": "A new version of this page is available.", "reload": "Reload",
         "in": "in", "of": "of", "gone": "gone", "decimal": ".",
         "no_webgl": "This 3D map needs WebGL, which this browser does not provide (switched off, or an old device).",
-        "thickness": "Thickness", "compass": "Drag to rotate the map; click to turn north and flat, click again to turn back",
+        "thickness": "Thickness", "compass": "Drag to rotate the map; click for the view from above (north up), click again to go back",
     },
     "de": {
         "cbar_title": "Klicken, um zu wählen, was die Farben zeigen",
         "search": "Gletscher und Gipfel suchen…",
         "show_all": "Alle Gletscher zeigen",
-        "title": "Alpengletscher ", "title_tip": "Zurück zu allen Gletschern", "default_tip": "Zum Großen Aletschgletscher",
-        "theme": "Hell/dunkel umschalten",
+        "title_tip": "Zurück zu allen Gletschern", "default_tip": "Zum Großen Aletschgletscher",
         "intro_head": f"{N} Alpengletscher, modelliert von 2000 bis 2100",
-        "intro": " unter drei Treibhausgas-Szenarien. Drücken Sie ▶, um ihre Entwicklung zu sehen; die Szenario-Taste "
+        "intro": f" unter {N_SC['de']} Treibhausgas-Szenarien. Drücken Sie ▶, um ihre Entwicklung zu sehen; die Szenario-Taste "
                  "zeigt, wie viel wärmer die Alpen werden. Klicken Sie auf einen Gletscher oder suchen Sie ihn (oben), "
                  "um dorthin zu fliegen; klicken Sie auf die Farbskala, um Fließgeschwindigkeit, Massenbilanz oder "
                  "Temperatur zu zeigen. Die Modellergebnisse sind vorläufig und können sich noch ändern.",
         "intro_ok": "Verstanden",
-        "prelim": "Vorläufige Modellergebnisse",
-        "prelim_tip": "Vorläufige Ergebnisse laufender Forschung: Sie können sich ändern, wenn das Modell und seine "
-                      "Eingangsdaten verbessert werden",
-        "scenario": "RCP-Szenario", "scenario_tip": "Klicken, um das Treibhausgas-Szenario zu wählen",
+        "scenario": "Klimaszenario", "scenario_tip": "Klicken, um das Treibhausgas-Szenario zu wählen",
         "play": " Start", "pause": " Pause", "play_tip": "Jahre abspielen oder anhalten",
-        "funded": "Gefördert von der Europäischen Union · Europäischer Forschungsrat",
-        "funded_short": "Gefördert von der Europäischen Union",
         "igm_tip": "Modelliert mit IGM, dem Instructed Glacier Model",
+        "global_tip": "Globale Erwärmung {year} gegenüber 1850–1900 in diesem Szenario: beste Schätzung des IPCC "
+                      "(AR6; 20-Jahres-Mittel, interpoliert)",
         "warming_tip": "Erwärmung der Alpen um {year} (Mittel über 11 Jahre) gegenüber vorindustrieller Zeit "
                        "(1871–1900): Klimamodell plus beobachtete Erwärmung bis 2000–2019 (MeteoSchweiz)",
         "largest": "Größte Gletscher", "none": "Nichts gefunden", "peak": "Gipfel", "glacier": "Gletscher",
@@ -105,11 +109,11 @@ TEXTS = {
         "update": "Eine neue Version dieser Seite ist verfügbar.", "reload": "Neu laden",
         "in": "im Jahr", "of": "von", "gone": "verschwunden", "decimal": ",",
         "no_webgl": "Diese 3D-Karte braucht WebGL, das dieser Browser nicht bietet (ausgeschaltet oder ein älteres Gerät).",
-        "thickness": "Eisdicke", "compass": "Ziehen, um die Karte zu drehen; klicken für Norden und flach, erneut klicken für zurück",
+        "thickness": "Eisdicke", "compass": "Ziehen, um die Karte zu drehen; klicken für die Ansicht von oben (Norden oben), erneut klicken für zurück",
     },
 }
 BROWSER_TEXTS = ("largest", "none", "peak", "glacier", "peak_tip", "update", "reload", "title_tip", "default_tip", "no_webgl", "in", "of", "gone",
-                 "decimal", "thickness", "theme", "play", "pause", "compass", "warming_tip")
+                 "decimal", "thickness", "play", "pause", "compass", "warming_tip", "global_tip")
 
 # [rgi, name] of all glaciers, named ones first (alphabetically), then the unnamed ones by RGI ID
 SEARCH_LIST = sorted(([r, config.GLACIER_NAMES.get(r, "")] for r in GLACIERS),
@@ -127,14 +131,21 @@ LARGEST = [GLACIER_IDS[k] for k in _area.argsort()[::-1][:5]]
 
 
 def play_label(lang):
-    """Play button: the word is hidden on phones (style3d.css); clientside.py swaps the pair for ⏸ Pause."""
-    return [html.Span("▶", className="play-icon"), html.Span(TEXTS[lang]["play"], className="play-word")]
+    """Play button: a drawn icon (style3d.css .play-icon, the same on every device: the ▶ ⏸ characters became an
+    emoji on Android and tiny on desktops) and the word, hidden on phones; clientside.py swaps them for pause."""
+    return [html.Span(className="play-icon is-play", **{"aria-hidden": "true"}),
+            html.Span(TEXTS[lang]["play"].strip(), className="play-word")]
 
 
 _MAP_CONFIG = {
     "alps_bounds": ALPS_BOUNDS,
     "dem_maxzoom": DEM_MAXZOOM,
-    "terrain_url": f"/api3d/terrain/{TERRAIN_VERSION}/{{z}}/{{x}}/{{y}}.png",
+    "terrain_url": f"/api3d/terrain/{TERRAIN_VERSION}/{{z}}/{{x}}/{{y}}.webp",
+    # Esri World Imagery through nginx's cache on this server (deploy/nginx-site.conf), so visitors never contact Esri
+    # (SAT_URL: another server's, e.g. the live site's for a second instance without nginx; it allows CORS)
+    "sat_url": os.environ.get("SAT_URL", "/sat/{z}/{y}/{x}"),
+    "hires_bounds": TERRAIN_BOUNDS,     # high-resolution satellite tiles only here (map3d.js satSources)
+    "hit_url": "/hit",                  # glacier selections for the statistics log (nginx answers, map3d.js countGlacier)
     "glaciers": glaciers_geojson(),
     "meshes": {r: {**g.mesh_info(), "k": k} for k, (r, g) in enumerate(GLACIERS.items())},
     "scenario_labels": config.SCENARIO_LABELS,
@@ -143,7 +154,10 @@ _MAP_CONFIG = {
     # warming since 1871-1900 per scenario and year, in °C: the model's (store.py) plus the observed 2000-2019 offset
     "warming": WARMING_SMOOTH,
     "warming_base": config.PREINDUSTRIAL_OFFSET,   # 2000-2019: white in the climate stripes
+    # global warming per scenario and year (config.py, IPCC AR6), shown on the scenario button; None for RCPs
+    "global_warming": config.GLOBAL_WARMING,
     "default_rgi": config.DEFAULT_RGI,  # the glacier on page load; the button under the compass flies there
+    "data_version": DATA_VERSION,      # in the ice requests' URLs: new data, new URLs (map3d.js dataArg)
     "version": BUILD,                  # map3d.js offers a reload when the server's differs (api.py)
     "peaks_url": PEAKS_URL if config.PEAKS else None,   # loaded when the search is first used (map3d.js)
     "years": [config.YEARS[0], config.YEARS[-1]],
@@ -154,11 +168,23 @@ MAP_CONFIG = {lang: {**_MAP_CONFIG, "lang": lang, "vars": {v: var_config(v, lang
 
 
 def lang_of(path):
-    return "de" if (path or "").rstrip("/").endswith("/de") else "en"
+    """The page's language: /de German, /en English; / in the language the browser prefers (Accept-Language:
+    German for a browser that puts German before English, else English). Both the HTML page (its title and lang
+    attribute, glacier_dashboard_3d.py) and its content (render_page) are chosen here, from the same request
+    headers."""
+    p = (path or "").rstrip("/")
+    if p.endswith("/de"):
+        return "de"
+    if p.endswith("/en"):
+        return "en"
+    from flask import has_request_context, request
+    if has_request_context():
+        return request.accept_languages.best_match(list(config.LANGS), default="en") or "en"
+    return "en"
 
 
 def make_layout(app):
-    """The page is filled in by language from the address: / English, /de German."""
+    """The page is filled in by language (lang_of): the address (/de, /en) or the browser's."""
     pages = {lang: make_page(app, lang) for lang in config.LANGS}
 
     @callback(Output("page", "children"), Input("url", "pathname"))
@@ -182,13 +208,12 @@ def make_page(app, lang):
             dcc.Store(id="property"),          # chosen by clicking the colour bar
             dcc.Store(id="scenario"),          # chosen with the scenario buttons
             dcc.Store(id="map_config", data=MAP_CONFIG[lang]),
-            dcc.Store(id="theme", data="dark", storage_type="local"),
             dcc.Interval(id="timelapse_interval", interval=250, disabled=True),
 
             html.Div(id="map3d"),
 
-            # top: the panel with the spatial choices, property (colour bar) and glacier search (one row where there
-            # is room, else stacked), and below it the title with the year as plain text
+            # top: the panel with property (colour bar) and glacier search (one row where there is room, else
+            # stacked), and right under it the note that the results are not final
             html.Div(className="top-stack", children=[
                 html.Section(className="float title-card", children=[
                     # colour bar = property switch; its menu unfolds below it
@@ -199,7 +224,7 @@ def make_page(app, lang):
                         html.Div(id="prop_menu", className="prop-menu is-hidden", children=[
                             html.Button(id={"type": "prop_opt", "index": var}, n_clicks=0, className="prop-opt",
                                         children=[
-                                html.Span(label, className="prop-opt-label"),
+                                html.Span(label, id={"type": "prop_label", "index": var}, className="prop-opt-label"),
                                 html.Span(className="prop-opt-ramp", style={
                                     "background": f"linear-gradient(to right, {', '.join(colour_stops(var, 9))})"}),
                             ]) for var, label in config.VAR_LABELS[lang].items() if var in VAR_STYLE
@@ -220,23 +245,15 @@ def make_page(app, lang):
                         html.Div(id="glacier_results", className="gs-results is-empty", role="listbox"),
                     ]),
                 ]),
-                # the title, plain text on the map below the panel
-                html.H1(className="map-title", children=[
-                    T["title"], html.Span(str(config.DEFAULT_YEAR), id="year_label", className="year-label")]),
-                # always visible: the results are not final
-                html.Div(T["prelim"], className="prelim-note", title=T["prelim_tip"]),
             ]),
 
-            # theme switch; hidden, map3d.js shows it as a map control under the zoom buttons
-            html.Button("☀", id="theme_toggle", n_clicks=0, className="theme-btn",
-                        title=T["theme"], **{"aria-label": T["theme"]}),
 
             # bottom column, stacked from the bottom up: dock, first-visit hint.
             # The column lets clicks through to the map; only its cards take them.
             html.Div(className="bottom-stack", children=[
                 # first-visit hint; map3d.js shows it unless the visitor closed it before
                 html.Div(id="intro", className="float intro is-hidden", role="note", children=[
-                    html.P([
+                    html.P(id="intro_text", children=[
                         html.Strong(T["intro_head"]), T["intro"],
                     ]),
                     html.Button(T["intro_ok"], id="intro_close", className="btn"),
@@ -263,30 +280,31 @@ def make_page(app, lang):
                     html.Div(className="dock-time", children=[
                         html.Button(play_label(lang), id="btn_timelapse", n_clicks=0, className="btn play-btn",
                                     title=T["play_tip"], **{"aria-label": T["play_tip"]}),
-                        html.Div(className="year", children=dcc.Slider(
-                            id="year_slider", min=min(config.YEARS), max=max(config.YEARS), step=1,
-                            value=config.DEFAULT_YEAR,
-                            marks={y: str(y) for y in range(min(config.YEARS), max(config.YEARS) + 1, 25)},
-                            allow_direct_input=False, updatemode="drag")),
+                        # the shown year in a speech bubble on the slider's dot: the slider's own tooltip, so it
+                        # moves with the dot and drags like it (style3d.css); a double tap goes back to this year
+                        # (map3d.js). year_label: the year for the callbacks (clientside.py), not shown
+                        html.Div(className="year", children=[
+                            html.Span(str(config.DEFAULT_YEAR), id="year_label", hidden=True),
+                            dcc.Slider(
+                                id="year_slider", min=min(config.YEARS), max=max(config.YEARS), step=1,
+                                value=config.DEFAULT_YEAR,
+                                marks={y: str(y) for y in range(min(config.YEARS), max(config.YEARS) + 1, 25)},
+                                tooltip={"always_visible": True, "placement": "top"},
+                                allow_direct_input=False, updatemode="drag"),
+                        ]),
                     ]),
                 ]),
             ]),
 
-            html.Div(className="legal-corner", children=[legal.sources_link(lang), legal.legal_links(lang)]),
+            html.Div(id="legal_corner", className="legal-corner", children=[legal.sources_link(lang), legal.legal_links(lang)]),
             html.Div(className="logo-corner", children=[
+                # the EU emblem and the ERC are with the funding statement in the Impressum (legal.py)
                 # the glacier model the runs were made with, linked to its site
-                html.A(href="https://igm-model.org", target="_blank", rel="noopener", className="logo-igm-link",
+                html.A(id="igm_link", href="https://igm-model.org", target="_blank", rel="noopener", className="logo-igm-link",
                        title=T["igm_tip"], children=html.Img(src=app.get_asset_url(config.LOGO_IGM), className="logo-igm",
                                                               alt=T["igm_tip"])),
                 html.Img(src=app.get_asset_url(config.LOGO_FAU), className="logo-fau",
                          alt="Friedrich-Alexander-Universität Erlangen-Nürnberg"),
-                # the EU emblem with its funding statement in words (ERC/EU visibility rules; not on phones, too
-                # narrow there); the full text is in the Impressum
-                html.Span(T["funded_short"], className="funded-text"),
-                html.Img(src=app.get_asset_url(config.LOGO_ERC), className="logo-erc logo-erc-dark",
-                         alt=T["funded"]),
-                html.Img(src=app.get_asset_url(config.LOGO_ERC_LIGHT), className="logo-erc logo-erc-light",
-                         alt=T["funded"]),
             ]),
         ],
     )
