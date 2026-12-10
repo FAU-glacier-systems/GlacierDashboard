@@ -14,6 +14,13 @@ venv/
 __pycache__/
 *.pyc
 data/glacier_store/
+data/glacier_store_full/
+data/glacier_store_packed/
+data/glacier_store_rcp380/
+data/glacier_store_rcp380_full/
+# model output as delivered, before it is checked and built into the store
+incoming/
+data/geo/
 
 # Notes kept on the server only (the model-output request handed to the modelling project)
 docs/

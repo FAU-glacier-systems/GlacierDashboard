@@ -3,13 +3,14 @@ Build the read-optimised glacier store used by the 3D dashboard (code/dash3d/sto
 
 The NetCDF files are compressed per 2D frame, so every frame read means decompressing it (several ms).
 The store keeps only what the 3D view draws, uncompressed and memory-mappable, cropped to the
-glacier's footprint and north-up. Per glacier, in data/glacier_store/<RGI-ID>/:
+glacier's footprint and north-up. Per glacier, in data/glacier_store_full/<RGI-ID>/ (packed for the server into
+data/glacier_store/ by tools/pack_glacier_store.py):
 
     meta.json         grid geometry, UTM zone, quantisation
     topg.npy          float32 (ny, nx)            bedrock, constant over time and scenarios
     weight.npy        float32 (ny, nx)            how much the model bedrock replaces the DEM in the terrain
-    thk.npy           uint16  (3, 101, ny, nx)    ice thickness in dm (0 = no ice); scenario x year 2000-2100
-    velsurf_mag.npy   uint8   (3, 101, ny, nx)    quantised properties, value = offset + q * scale,
+    thk.npy           uint16  (S, 101, ny, nx)    ice thickness in dm (0 = no ice); scenario x year 2000-2100
+    velsurf_mag.npy   uint8   (S, 101, ny, nx)    quantised properties, value = offset + q * scale,
     smb.npy                                       q = 255 means no data
     mean_temp.npy
 
@@ -33,7 +34,8 @@ import pandas as pd
 from pyproj import Transformer
 
 REPO = Path(__file__).resolve().parents[1]
-SCENARIOS = ["rcp_2_6", "rcp_4_5", "rcp_8_5"]          # order of the 'experiment' dimension
+# the scenarios: the 'experiment' dimension of the projection file, in its order (rcp_2_6 ... in the first
+# deliveries, ssp1_2_6, ssp2_4_5, ssp3_7_0, ssp5_8_5 since the whole-Alps run); stored in meta.json
 YEARS = list(range(2000, 2101))
 ICE_MIN_THK = 0.5                                      # m; thinner ice counts as gone
 FOOTPRINT_DILATE = 4                                   # cells around the initial ice outline
@@ -77,8 +79,8 @@ def read(ds, var):
 
 
 def stack_years(w5e5, cordex):
-    """(21, ny, nx) W5E5 2000-2020 + (3, 81, ny, nx) CORDEX 2020-2100 -> (3, 101, ny, nx)."""
-    out = np.empty((3, len(YEARS)) + cordex.shape[-2:], dtype=np.float32)
+    """(21, ny, nx) W5E5 2000-2020 + (S, 81, ny, nx) projection 2020-2100 -> (S, 101, ny, nx), S scenarios."""
+    out = np.empty((cordex.shape[0], len(YEARS)) + cordex.shape[-2:], dtype=np.float32)
     out[:, :20] = w5e5[None, :20]
     out[:, 20:] = cordex
     return out
@@ -92,6 +94,7 @@ def build(rgi, lon, lat, nc_dir: Path, out_dir: Path):
         assert (d is cordex and list(years.astype(int)) == YEARS[20:]) or \
                (d is w5e5 and list(years.astype(int)) == YEARS[:21]), f"unexpected years in {d.filepath()}"
 
+    scenarios = [str(e) for e in cordex["experiment"][:]]
     xs = np.asarray(w5e5["x"][:], float)
     ys = np.asarray(w5e5["y"][:], float)
     topg = read(w5e5, "topg")[0]
@@ -149,7 +152,7 @@ def build(rgi, lon, lat, nc_dir: Path, out_dir: Path):
         "x0": float(xs[0]), "y0": float(ys[0]),          # centre of the top-left cell (UTM)
         "nx": len(xs), "ny": len(ys),
         "corners": corners,                               # cell centres TL, TR, BR, BL as lon/lat
-        "scenarios": SCENARIOS, "years": [YEARS[0], YEARS[-1]],
+        "scenarios": scenarios, "years": [YEARS[0], YEARS[-1]],
         "thk_scale": 0.1, "quant": QUANT,
     }
     (tmp / "meta.json").write_text(json.dumps(meta))
@@ -164,8 +167,8 @@ def build(rgi, lon, lat, nc_dir: Path, out_dir: Path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nc-dir", type=Path, default=REPO / "data" / "glacier_model_data")
-    ap.add_argument("--out", type=Path, default=REPO / "data" / "glacier_store")
-    ap.add_argument("--csv", type=Path, default=REPO / "data" / "glacier_location_and_name" / "glaciers_region11_alps.csv")
+    ap.add_argument("--out", type=Path, default=REPO / "data" / "glacier_store_full")
+    ap.add_argument("--csv", type=Path, default=REPO / "data" / "glacier_location_and_name" / "glaciers_frost_alps_1km2.csv")
     ap.add_argument("ids", nargs="*")
     args = ap.parse_args()
 

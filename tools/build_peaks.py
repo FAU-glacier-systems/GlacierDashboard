@@ -45,7 +45,7 @@ from dash3d.store import _FROM_UTM, GLACIERS, TO_UTM                            
 from dash3d.terrain import (CACHE_DIR, DEM_MAXZOOM, decode_terrarium, dem_tile_bytes, despike,  # noqa: E402
                             merged_terrain)
 
-OUT = config.DATA_DIR / "peaks" / "peaks_region11_alps.json"
+OUT = config.PEAKS_JSON                                   # PEAKS_JSON in the environment: another data set
 OSM_CACHE = CACHE_DIR / "osm_peaks"
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
             "https://overpass.private.coffee/api/interpreter"]
@@ -159,7 +159,7 @@ class Terrain:
 def ice_points(g):
     """The glacier's ice cells in 2000 (every second cell, 50 m apart): UTM x, y, bedrock height, and the squared
     distance to the middle of the ice."""
-    rows, cols = np.nonzero(np.asarray(g.thk[0, 0])[::2, ::2] > 0)
+    rows, cols = np.nonzero(g.slice("thk", 0, 0)[::2, ::2] > 0)
     x, y = g.x0 + cols * 2 * g.dx, g.y0 - rows * 2 * g.dx
     return x, y, g.topg[::2, ::2][rows, cols], (x - x.mean()) ** 2 + (y - y.mean()) ** 2
 
